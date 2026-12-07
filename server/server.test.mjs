@@ -180,4 +180,36 @@ describe('Server Data Access Layer & Security Checks', () => {
     if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
     else delete process.env.SUPABASE_SERVICE_ROLE_KEY
   })
+
+  it('validates PWA manifest, icons, service worker exclusions, and Vercel headers', () => {
+    const root = process.cwd()
+    const manifestPath = path.join(root, 'public', 'manifest.webmanifest')
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+
+    expect(manifest.name).toBe('GALAXY MOBILES POS')
+    expect(manifest.short_name).toBe('GALAXY POS')
+    expect(manifest.display).toBe('standalone')
+    expect(manifest.start_url).toBe('/')
+    expect(manifest.scope).toBe('/')
+    expect(Array.isArray(manifest.icons)).toBe(true)
+    expect(manifest.icons.some((i) => i.sizes === '192x192' && i.purpose === 'any')).toBe(true)
+    expect(manifest.icons.some((i) => i.sizes === '512x512' && i.purpose === 'any')).toBe(true)
+    expect(manifest.icons.some((i) => i.sizes === '192x192' && i.purpose === 'maskable')).toBe(true)
+    expect(manifest.icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable')).toBe(true)
+
+    for (const icon of manifest.icons) {
+      const iconFile = path.join(root, 'public', icon.src.replace(/^\//, ''))
+      expect(fs.existsSync(iconFile)).toBe(true)
+    }
+
+    const swText = fs.readFileSync(path.join(root, 'public', 'sw.js'), 'utf8')
+    expect(swText).toContain("url.origin !== self.location.origin")
+    expect(swText).toContain("url.pathname.startsWith('/api/')")
+    expect(swText).toContain("SKIP_WAITING")
+
+    const vercelCfg = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'))
+    const headerSources = (vercelCfg.headers || []).map((h) => h.source)
+    expect(headerSources).toContain('/sw.js')
+    expect(headerSources).toContain('/manifest.webmanifest')
+  })
 })

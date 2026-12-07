@@ -13,7 +13,9 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Search,
+  Share,
   ShoppingCart,
   Smartphone,
   Sun,
@@ -25,7 +27,8 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useShop } from '../context/ShopContext'
 import { useTheme } from '../context/ThemeContext'
-import { useDebouncedValue, usePwaInstallPrompt } from '../lib/hooks'
+import { useToast } from '../context/ToastContext'
+import { useDebouncedValue, usePwaInstallPrompt, useSwUpdate } from '../lib/hooks'
 import { apiGet } from '../lib/api'
 import { readCache } from '../lib/offlineQueue'
 import { formatINR, formatISTDateTime } from '../lib/format'
@@ -36,7 +39,7 @@ import {
   recordRecentOption,
   searchNavOptions,
 } from '../lib/navigation'
-import { PageSkeleton } from './ui/PixelComponents'
+import { PageSkeleton, PixelButton, PixelModal } from './ui/PixelComponents'
 import type { Customer, Product, Sale, ServiceRecord } from '../types/database'
 
 interface GlobalSearchResults {
@@ -62,7 +65,10 @@ export function AppShell() {
     markAllNotificationsRead,
   } = useShop()
   const { resolvedTheme, toggleTheme } = useTheme()
-  const { canInstall, promptInstall } = usePwaInstallPrompt()
+  const { showToast } = useToast()
+  const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstallPrompt()
+  const { updateAvailable, applyUpdate } = useSwUpdate()
+  const [iosInstallOpen, setIosInstallOpen] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -607,12 +613,33 @@ export function AppShell() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {canInstall && (
+            {updateAvailable && (
               <button
                 type="button"
-                onClick={promptInstall}
+                onClick={applyUpdate}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#d3e3fd] px-2.5 sm:px-3 text-xs font-medium text-[#041e49] hover:opacity-90 cursor-pointer"
+                title="A new version of GALAXY POS is ready"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Update App</span>
+              </button>
+            )}
+
+            {!isInstalled && (canInstall || isIos) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (canInstall) {
+                    const accepted = await promptInstall()
+                    if (accepted) {
+                      showToast('GALAXY POS installed!', 'success')
+                    }
+                  } else if (isIos) {
+                    setIosInstallOpen(true)
+                  }
+                }}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#c4eed0] px-2.5 sm:px-3.5 text-xs font-medium text-[#072711] hover:opacity-90 cursor-pointer"
-                title="Install Galaxy POS App"
+                title="Install GALAXY POS App"
               >
                 <Download className="h-4 w-4" />
                 <span className="hidden sm:inline">Install App</span>
@@ -875,6 +902,31 @@ export function AppShell() {
           <span>More</span>
         </button>
       </nav>
+
+      <PixelModal
+        open={iosInstallOpen}
+        onClose={() => setIosInstallOpen(false)}
+        title="Install GALAXY POS on iPhone / iPad"
+        subtitle="Add as a standalone full-screen app from Safari"
+      >
+        <div className="space-y-3 text-xs sm:text-sm text-[var(--pixel-text)]">
+          <div className="flex items-start gap-2.5 rounded-xl bg-[var(--pixel-surface-container)] p-3">
+            <Share className="mt-0.5 h-4 w-4 shrink-0 text-[#0b57d0] dark:text-[#a8c7fa]" />
+            <p>1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar.</p>
+          </div>
+          <div className="rounded-xl bg-[var(--pixel-surface-container)] p-3">
+            <p>2. Scroll down and tap <strong>Add to Home Screen</strong>.</p>
+          </div>
+          <div className="rounded-xl bg-[var(--pixel-surface-container)] p-3">
+            <p>3. Confirm the name <strong>GALAXY POS</strong> and tap <strong>Add</strong>.</p>
+          </div>
+          <div className="flex justify-end pt-1">
+            <PixelButton size="sm" onClick={() => setIosInstallOpen(false)}>
+              Got it
+            </PixelButton>
+          </div>
+        </div>
+      </PixelModal>
     </div>
   )
 }

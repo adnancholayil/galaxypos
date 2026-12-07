@@ -1,22 +1,27 @@
-const SHELL_CACHE = 'galaxy-pos-shell-v1'
-const ASSET_CACHE = 'galaxy-pos-assets-v1'
+const SHELL_CACHE = 'galaxy-pos-shell-v3'
+const ASSET_CACHE = 'galaxy-pos-assets-v3'
 
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/favicon.png',
   '/favicon.svg',
+  '/apple-touch-icon.png',
   '/icon-192.png',
   '/icon-512.png',
 ]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting())
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(PRECACHE_URLS))
   )
+})
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting()
+  }
 })
 
 self.addEventListener('activate', (event) => {
@@ -37,26 +42,28 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET') {
-    // Never cache or fake-succeed API mutations while offline
     return
   }
 
   const url = new URL(request.url)
+
+  // Never intercept cross-origin requests (Supabase Auth, external fonts/CDNs)
   if (url.origin !== self.location.origin) {
     return
   }
 
-  // Never intercept /api/ requests in service worker cache (handled by app read-through cache & offline queue)
+  // Never cache authenticated POS API data, stock, bills, or session responses
   if (url.pathname.startsWith('/api/')) {
     return
   }
 
-  // SPA navigation requests: network-first, fall back to cached app shell
+  // SPA navigation requests: network-first, fall back to cached shell when offline
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          if (res.ok) {
+          const ct = res.headers.get('content-type') || ''
+          if (res.ok && res.type === 'basic' && ct.includes('text/html')) {
             const copy = res.clone()
             caches.open(SHELL_CACHE).then((cache) => cache.put('/index.html', copy))
           }
@@ -68,11 +75,15 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Static assets (/assets/*, icons, manifest): cache-first with background refresh
+  if (url.pathname === '/sw.js') {
+    return
+  }
+
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && res.type === 'basic') {
             const copy = res.clone()
             caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy))
           }

@@ -1,31 +1,40 @@
 {
-  "name": "Galaxy Mobiles – POS",
-  "short_name": "Galaxy POS",
-  "description": "Fast Single-Shop Mobile Retail & Service POS for Galaxy Mobiles",
+  "id": "/",
+  "name": "GALAXY MOBILES POS",
+  "short_name": "GALAXY POS",
+  "description": "Fast Single-Shop Mobile Retail & Service POS for GALAXY MOBILES",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#0f172a",
-  "theme_color": "#1a73e8",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#0b111e",
+  "theme_color": "#0b57d0",
   "categories": ["business", "productivity", "shopping"],
   "icons": [
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "src": "/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from '../context/ThemeContext'
 import { ToastProvider } from '../context/ToastContext'
@@ -145,6 +145,22 @@ describe('Persistent Owner Login & Direct Dashboard Routing', () => {
     // Navigate from App Menu header button to Main Dashboard
     fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
     expect(await screen.findByText('POS Main Dashboard', {}, { timeout: 10000 })).toBeInTheDocument()
+
+    // PWA Install App prompt detection and cleanup on appinstalled
+    const promptSpy = vi.fn(async () => {})
+    const bipEvent = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+      prompt: promptSpy,
+      userChoice: Promise.resolve({ outcome: 'accepted' as const }),
+    })
+    window.dispatchEvent(bipEvent)
+    const installBtn = await screen.findByRole('button', { name: /Install App/i })
+    expect(installBtn).toBeInTheDocument()
+    fireEvent.click(installBtn)
+    expect(promptSpy).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new Event('appinstalled'))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Install App/i })).not.toBeInTheDocument()
+    )
   }, 15000)
 
   it('prompts for Owner Login when no session exists or after sign out', async () => {

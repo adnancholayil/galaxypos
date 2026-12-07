@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react'
-import { LayoutGrid, Save, Sliders, Store } from 'lucide-react'
+import { CheckCircle2, Download, LayoutGrid, Save, Sliders, Smartphone, Store } from 'lucide-react'
 import { apiPatch } from '../lib/api'
 import { DEFAULT_DASHBOARD_WIDGETS, DEFAULT_FEATURE_SETTINGS, useShop } from '../context/ShopContext'
 import { useTheme, type ThemeMode } from '../context/ThemeContext'
 import { useToast } from '../context/ToastContext'
+import { usePwaInstallPrompt } from '../lib/hooks'
 import type { DashboardWidgetSettings, FeatureSettings } from '../types/database'
 import {
   PageHeader,
+  PixelBadge,
   PixelButton,
   PixelCard,
   PixelInput,
@@ -49,6 +51,7 @@ export function SettingsPage() {
   const { shop, features, dashboardWidgets, refreshShop, getSettingValue } = useShop()
   const { theme, setTheme } = useTheme()
   const { showToast } = useToast()
+  const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstallPrompt()
 
   const invoiceSettings = getSettingValue('invoice', {
     default_tax_rate: 0,
@@ -173,6 +176,47 @@ export function SettingsPage() {
                 />
               </label>
             ))}
+          </div>
+
+          <div className="space-y-2.5 border-t border-[var(--pixel-border)] pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#0b57d0] dark:text-[#a8c7fa]">
+                <Smartphone className="h-4 w-4" />
+                <span>App Installation (PWA)</span>
+              </div>
+              {isInstalled && (
+                <PixelBadge tone="green">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Installed
+                </PixelBadge>
+              )}
+            </div>
+            {isInstalled ? (
+              <p className="text-xs text-[var(--pixel-text-muted)]">
+                GALAXY POS is running as an installed standalone app.
+              </p>
+            ) : canInstall ? (
+              <PixelButton
+                size="sm"
+                variant="tonal"
+                className="w-full"
+                onClick={async () => {
+                  const ok = await promptInstall()
+                  if (ok) showToast('GALAXY POS installed!', 'success')
+                }}
+              >
+                <Download className="h-4 w-4" />
+                Install GALAXY POS App
+              </PixelButton>
+            ) : isIos ? (
+              <p className="text-xs text-[var(--pixel-text-muted)]">
+                On iPhone / iPad Safari: tap <strong>Share</strong> → <strong>Add to Home Screen</strong> to install GALAXY POS.
+              </p>
+            ) : (
+              <p className="text-xs text-[var(--pixel-text-muted)]">
+                Use Chrome or Edge (browser menu → <strong>Install GALAXY MOBILES POS</strong>) to install on desktop or Android.
+              </p>
+            )}
           </div>
         </PixelCard>
 
