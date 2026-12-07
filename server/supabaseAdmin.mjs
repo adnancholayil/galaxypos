@@ -30,9 +30,10 @@ export async function getSingleShop() {
 
   // Try RPC from 0004_single_shop_pos.sql first; fall back to querying shops table
   const { data: rpcData, error: rpcError } = await db.rpc('ensure_single_shop_exists')
-  if (!rpcError && rpcData) {
-    cachedShopId = rpcData.id
-    return rpcData
+  const rpcShop = Array.isArray(rpcData) ? rpcData[0] : rpcData
+  if (!rpcError && rpcShop?.id) {
+    cachedShopId = rpcShop.id
+    return rpcShop
   }
 
   const { data: existing, error: selErr } = await db

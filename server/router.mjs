@@ -37,6 +37,20 @@ function roundMoney(n) {
   return Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100
 }
 
+function extractErrorMessage(err, fallback) {
+  if (err instanceof Error && err.message) return err.message
+  if (err && typeof err === 'object') {
+    const msg = typeof err.message === 'string' && err.message.trim() ? err.message.trim() : ''
+    const details = typeof err.details === 'string' && err.details.trim() ? err.details.trim() : ''
+    const hint = typeof err.hint === 'string' && err.hint.trim() ? err.hint.trim() : ''
+    const code = typeof err.code === 'string' && err.code.trim() ? `[${err.code}] ` : ''
+    if (msg) {
+      return `${code}${msg}${details ? ` (${details})` : ''}${hint ? ` — ${hint}` : ''}`
+    }
+  }
+  return fallback
+}
+
 export async function handleApiRequest(req, res) {
   const url = new URL(req.url || '/', 'http://localhost')
   const pathname = url.pathname
@@ -54,6 +68,14 @@ export async function handleApiRequest(req, res) {
             'Missing SUPABASE_SERVICE_ROLE_KEY in .env (server-only). Add it to connect Galaxy POS to Supabase.',
         })
       }
+      if (cfg.serviceRoleKey.startsWith('sb_publishable_')) {
+        return sendJson(res, 200, {
+          ok: false,
+          configured: false,
+          message:
+            'SUPABASE_SERVICE_ROLE_KEY is set to a publishable key (sb_publishable_...). Set your Supabase secret / service_role key instead.',
+        })
+      }
       try {
         const shop = await getSingleShop()
         return sendJson(res, 200, { ok: true, configured: true, shopName: shop.name, shopId: shop.id })
@@ -61,7 +83,7 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, {
           ok: false,
           configured: true,
-          message: err instanceof Error ? err.message : 'Database connection check failed',
+          message: extractErrorMessage(err, 'Database connection check failed'),
         })
       }
     }
@@ -293,16 +315,25 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const body = await readJsonBody(req)
+        const catName = String(body.name || '').trim()
+        if (!catName) {
+          return sendJson(res, 400, { error: 'Category name is required.' })
+        }
         const { data, error } = await db
           .from('product_categories')
           .insert({
             shop_id: shopId,
-            name: String(body.name || '').trim(),
+            name: catName,
             description: String(body.description || '').trim(),
           })
           .select()
           .single()
-        if (error) throw error
+        if (error) {
+          if (error.code === '23505') {
+            return sendJson(res, 409, { error: `Category "${catName}" already exists.` })
+          }
+          throw error
+        }
         return sendJson(res, 201, { category: data })
       }
     }
@@ -342,6 +373,12 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const prodName = String(b.name || '').trim()
+        const prodSku = String(b.sku || '').trim()
+        if (!prodName || !prodSku) {
+          return sendJson(res, 400, { error: 'Product name and SKU are required.' })
+        }
+
         const qty = Math.max(Math.floor(Number(b.quantity || 0)), 0)
         const { data: product, error } = await db
           .from('products')
@@ -352,10 +389,10 @@ export async function handleApiRequest(req, res) {
             supplier_id: b.supplier_id || null,
             default_location_id: b.default_location_id || null,
             product_type: b.product_type || 'smartphone',
-            name: String(b.name || '').trim(),
+            name: prodName,
             brand: String(b.brand || '').trim(),
             model: String(b.model || '').trim(),
-            sku: String(b.sku || '').trim(),
+            sku: prodSku,
             barcode: String(b.barcode || '').trim() || null,
             imei_number: String(b.imei_number || '').trim(),
             serial_number: String(b.serial_number || '').trim(),
@@ -377,18 +414,21 @@ export async function handleApiRequest(req, res) {
         if (error) throw error
 
         if (b.default_location_id && qty > 0) {
-          await db.from('location_stock').upsert({
-            shop_id: shopId,
-            location_id: b.default_location_id,
-            product_id: product.id,
-            quantity: qty,
-          })
+          try {
+            await db.from('location_stock').insert({
+              shop_id: shopId,
+              location_id: b.default_location_id,
+              product_id: product.id,
+              quantity: qty,
+            })
+          } catch {
+            // Non-blocking if optional location stock insert fails
+          }
         }
 
         if (String(b.imei_number || '').trim()) {
-          await db
-            .from('product_imeis')
-            .insert({
+          try {
+            await db.from('product_imeis').insert({
               shop_id: shopId,
               product_id: product.id,
               imei_1: String(b.imei_number).trim(),
@@ -399,21 +439,27 @@ export async function handleApiRequest(req, res) {
               location_id: b.default_location_id || null,
               status: qty > 0 ? 'available' : 'sold',
             })
-            .catch(() => {})
+          } catch {
+            // Non-blocking if IMEI already registered separately
+          }
         }
 
         if (qty > 0) {
-          await db.from('stock_movements').insert({
-            shop_id: shopId,
-            product_id: product.id,
-            movement_type: 'initial',
-            quantity_change: qty,
-            quantity_before: 0,
-            quantity_after: qty,
-            reference_type: 'product',
-            reference_id: product.id,
-            reason: 'Initial opening stock',
-          })
+          try {
+            await db.from('stock_movements').insert({
+              shop_id: shopId,
+              product_id: product.id,
+              movement_type: 'initial',
+              quantity_change: qty,
+              quantity_before: 0,
+              quantity_after: qty,
+              reference_type: 'product',
+              reference_id: product.id,
+              reason: 'Initial opening stock',
+            })
+          } catch {
+            // Non-blocking stock movement log failure
+          }
         }
         return sendJson(res, 201, { product })
       }
@@ -450,6 +496,7 @@ export async function handleApiRequest(req, res) {
             .order('created_at', { ascending: false })
             .limit(20),
         ])
+        if (pRes.error) throw pRes.error
         if (!pRes.data) return sendJson(res, 404, { error: 'Product not found' })
         return sendJson(res, 200, {
           product: pRes.data,
@@ -777,9 +824,8 @@ export async function handleApiRequest(req, res) {
               for (const imeiVal of line.imeis) {
                 const code = String(imeiVal || '').trim()
                 if (!code) continue
-                await db
-                  .from('product_imeis')
-                  .insert({
+                try {
+                  await db.from('product_imeis').insert({
                     shop_id: shopId,
                     product_id: line.product_id,
                     variant_id: line.variant_id || null,
@@ -789,7 +835,9 @@ export async function handleApiRequest(req, res) {
                     status: 'available',
                     location_id: line.location_id || null,
                   })
-                  .catch(() => {})
+                } catch {
+                  // ignore duplicate IMEI during purchase restock
+                }
               }
             }
           }
@@ -1081,7 +1129,11 @@ export async function handleApiRequest(req, res) {
         if (error) throw error
 
         if ((data.status === 'completed' || data.status === 'delivered') && Array.isArray(b.parts_used) && b.parts_used.some((p) => p.product_id)) {
-          await db.rpc('pos_deduct_repair_parts', { p_shop_id: shopId, p_job_id: data.id }).catch(() => {})
+          try {
+            await db.rpc('pos_deduct_repair_parts', { p_shop_id: shopId, p_job_id: data.id })
+          } catch {
+            // non-blocking parts deduction
+          }
         }
 
         if (paid > 0) {
@@ -1143,7 +1195,11 @@ export async function handleApiRequest(req, res) {
         if (error) throw error
 
         if ((data.status === 'completed' || data.status === 'delivered') && !data.parts_deducted) {
-          await db.rpc('pos_deduct_repair_parts', { p_shop_id: shopId, p_job_id: data.id }).catch(() => {})
+          try {
+            await db.rpc('pos_deduct_repair_parts', { p_shop_id: shopId, p_job_id: data.id })
+          } catch {
+            // non-blocking parts deduction
+          }
         }
         return sendJson(res, 200, { job: data })
       }
@@ -1670,9 +1726,14 @@ export async function handleApiRequest(req, res) {
 
     return sendJson(res, 404, { error: `API endpoint not found: ${method} ${pathname}` })
   } catch (err) {
-    const status = err?.statusCode || 500
+    console.error(`[Galaxy POS API Error] ${method} ${pathname}:`, err?.code || '', extractErrorMessage(err, 'Internal server error'))
+    let status = err?.statusCode || 500
+    if (status === 500 && err && typeof err === 'object') {
+      if (err.code === '23505') status = 409
+      else if (err.code === '23503' || err.code === '22P02' || err.code === '23514') status = 400
+    }
     return sendJson(res, status, {
-      error: err instanceof Error ? err.message : 'Internal server error',
+      error: extractErrorMessage(err, 'Internal server error'),
     })
   }
 }

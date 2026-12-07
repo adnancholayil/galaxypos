@@ -27,7 +27,7 @@ import {
 export function ProductFormPage() {
   const { id } = useParams<{ id: string }>()
   const isEdit = Boolean(id)
-  const { health, isFeatureEnabled, triggerSyncRefresh } = useShop()
+  const { health, loading: shopLoading, isFeatureEnabled, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
   const navigate = useNavigate()
 
@@ -77,10 +77,10 @@ export function ProductFormPage() {
   const [imageUrl, setImageUrl] = useState('')
 
   useEffect(() => {
-    if (!health.ok) return
+    if (shopLoading || !health.ok) return
     Promise.all([
-      apiGet<{ categories: ProductCategory[] }>('/api/categories'),
-      apiGet<{ suppliers: Supplier[] }>('/api/suppliers'),
+      apiGet<{ categories: ProductCategory[] }>('/api/categories').catch(() => ({ categories: [] })),
+      apiGet<{ suppliers: Supplier[] }>('/api/suppliers').catch(() => ({ suppliers: [] })),
       apiGet<{ locations: StockLocation[] }>('/api/locations').catch(() => ({ locations: [] })),
     ]).then(([catRes, supRes, locRes]) => {
       const list = catRes.categories || []
@@ -91,10 +91,10 @@ export function ProductFormPage() {
         setCategoryId((prev) => prev || list[0].id)
       }
     })
-  }, [health.ok, isEdit])
+  }, [shopLoading, health.ok, isEdit])
 
   useEffect(() => {
-    if (!isEdit || !id || !health.ok) return
+    if (!isEdit || !id || shopLoading || !health.ok) return
     apiGet<{ product: Product; variants?: ProductVariant[] }>(`/api/products/${id}`)
       .then(({ product: p, variants: vars }) => {
         setProductType(p.product_type || 'smartphone')
@@ -128,7 +128,7 @@ export function ProductFormPage() {
         showToast('Product not found', 'error')
         navigate('/products')
       })
-  }, [isEdit, id, health.ok, navigate, showToast])
+  }, [isEdit, id, shopLoading, health.ok, navigate, showToast])
 
   const generateSku = () => {
     const prefix = (brand || 'GM').replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'GM'

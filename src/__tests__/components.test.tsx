@@ -1,7 +1,7 @@
 import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from '../context/ThemeContext'
 import { ToastProvider } from '../context/ToastContext'
 import {
@@ -161,6 +161,10 @@ import { ProfitCalculatorPage } from '../pages/ProfitCalculatorPage'
 import { DashboardPage } from '../pages/DashboardPage'
 import { LoginPage } from '../pages/LoginPage'
 import { MenuPage } from '../pages/MenuPage'
+import { ProductFormPage } from '../pages/ProductFormPage'
+import { ProductDetailPage } from '../pages/ProductDetailPage'
+import { ProductsListPage } from '../pages/ProductsListPage'
+import { apiGet, apiPatch, apiPost } from '../lib/api'
 
 function wrap(ui: React.ReactElement) {
   return render(
@@ -279,5 +283,127 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     expect(screen.getByText('New Bill / POS')).toBeInTheDocument()
     expect(screen.getByText('Sales History')).toBeInTheDocument()
     expect(screen.getByText('Payments')).toBeInTheDocument()
+  })
+
+  it('creates, edits, lists, and renders details for products including category, warranty, description, and image URL', async () => {
+    const mockCats = [{ id: 'cat-1', shop_id: 'shop-1', name: 'Smartphones', description: '', created_at: '2026-12-01T00:00:00Z' }]
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/api/categories') return { categories: mockCats }
+      if (path === '/api/suppliers') return { suppliers: [] }
+      if (path === '/api/locations') return { locations: [] }
+      if (path === '/api/products/prod-1') {
+        return {
+          product: {
+            ...mockProducts[0],
+            category_id: 'cat-1',
+            description: 'Flagship water resistant phone',
+            image_url: 'https://example.com/a55.png',
+          },
+          variants: [],
+          imeis: [],
+          locationStock: [],
+          salesHistory: [],
+          purchaseHistory: [],
+          movements: [],
+        }
+      }
+      return {}
+    })
+    vi.mocked(apiPost).mockResolvedValueOnce({ product: { ...mockProducts[0], id: 'prod-new' } })
+    vi.mocked(apiPatch).mockResolvedValueOnce({ product: mockProducts[0] })
+
+    // 1. Create Product with category, warranty, description, image URL
+    const { unmount } = render(
+      <ThemeProvider>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/products/new']}>
+            <Routes>
+              <Route path="/products/new" element={<ProductFormPage />} />
+              <Route path="/products/:id" element={<div>Created Detail Route</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+
+    expect(await screen.findByText('Smartphones')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Product Name \*/i), { target: { value: 'Galaxy S24' } })
+    fireEvent.change(screen.getByLabelText(/Product SKU \*/i), { target: { value: 'SAM-S24' } })
+    fireEvent.change(screen.getByLabelText(/Purchase Price/i), { target: { value: '60000' } })
+    fireEvent.change(screen.getByLabelText(/Selling Price/i), { target: { value: '74999' } })
+    fireEvent.change(screen.getByLabelText(/Warranty Period \(Months\)/i), { target: { value: '12' } })
+    fireEvent.change(screen.getByLabelText(/Warranty Terms \/ Notes/i), { target: { value: '1 Year Brand Warranty' } })
+    fireEvent.change(screen.getByLabelText(/Product Image URL/i), { target: { value: 'https://example.com/s24.png' } })
+    fireEvent.change(screen.getByLabelText(/Product Description \/ Notes/i), { target: { value: 'Sealed Indian unit' } })
+    fireEvent.click(screen.getByRole('button', { name: /Create Product/i }))
+
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith(
+        '/api/products',
+        expect.objectContaining({
+          name: 'Galaxy S24',
+          sku: 'SAM-S24',
+          category_id: 'cat-1',
+          warranty_months: 12,
+          warranty_notes: '1 Year Brand Warranty',
+          image_url: 'https://example.com/s24.png',
+          description: 'Sealed Indian unit',
+        })
+      )
+    )
+    expect(await screen.findByText('Created Detail Route')).toBeInTheDocument()
+    unmount()
+
+    // 2. Edit Product
+    const editRender = render(
+      <ThemeProvider>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/products/prod-1/edit']}>
+            <Routes>
+              <Route path="/products/:id/edit" element={<ProductFormPage />} />
+              <Route path="/products/:id" element={<div>Updated Detail Route</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+    expect(await screen.findByDisplayValue('Samsung Galaxy A55 5G')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Warranty Terms \/ Notes/i), { target: { value: 'Updated 24M Warranty' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }))
+    await waitFor(() =>
+      expect(apiPatch).toHaveBeenCalledWith(
+        '/api/products/prod-1',
+        expect.objectContaining({ warranty_notes: 'Updated 24M Warranty' })
+      )
+    )
+    editRender.unmount()
+
+    // 3. Product Listing & Detail View after refresh
+    const listRender = render(
+      <ThemeProvider>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/products']}>
+            <ProductsListPage />
+          </MemoryRouter>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+    expect(await screen.findAllByText('Samsung Galaxy A55 5G')).not.toHaveLength(0)
+    listRender.unmount()
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/products/prod-1']}>
+            <Routes>
+              <Route path="/products/:id" element={<ProductDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+    expect(await screen.findByText('12 Months Warranty')).toBeInTheDocument()
+    expect(screen.getByText('Flagship water resistant phone')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Samsung Galaxy A55 5G' })).toHaveAttribute('src', 'https://example.com/a55.png')
   })
 })

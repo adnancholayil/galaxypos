@@ -69,7 +69,7 @@ export function ProductDetailPage() {
           salesHistory: SaleHistRow[]
           purchaseHistory: PurchaseHistRow[]
         }>(`/api/products/${id}`),
-        apiGet<{ categories: ProductCategory[] }>('/api/categories'),
+        apiGet<{ categories: ProductCategory[] }>('/api/categories').catch(() => ({ categories: [] })),
       ])
       setProduct(detailRes.product)
       setVariants(detailRes.variants || [])

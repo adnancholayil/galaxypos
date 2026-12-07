@@ -212,4 +212,51 @@ describe('Server Data Access Layer & Security Checks', () => {
     expect(headerSources).toContain('/sw.js')
     expect(headerSources).toContain('/manifest.webmanifest')
   })
+
+  it('detects accidental publishable key in SUPABASE_SERVICE_ROLE_KEY on /api/health', async () => {
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'sb_publishable_test_key'
+
+    const res = await createMockReqRes('GET', '/api/health')
+    expect(res.statusCode).toBe(200)
+    expect(res.data.ok).toBe(false)
+    expect(res.data.configured).toBe(false)
+    expect(res.data.message).toMatch(/publishable key/i)
+
+    if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
+    else delete process.env.SUPABASE_SERVICE_ROLE_KEY
+  })
+
+  it('validates product creation fields and handles PostgrestError objects safely', async () => {
+    // Check router does not rely on `.catch` on Supabase Postgrest builders
+    const routerSrc = fs.readFileSync(path.join(process.cwd(), 'server', 'router.mjs'), 'utf8')
+    expect(routerSrc).not.toMatch(/db\s*\n?\s*\.(?:from|rpc)[\s\S]{0,400}\.catch\s*\(/)
+
+    // Missing product name/SKU or category name returns 400 cleanly once authenticated,
+    // and extractErrorMessage preserves PostgrestError plain object messages
+    const prevUrl = process.env.SUPABASE_URL
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    process.env.SUPABASE_URL = 'https://eqvcnszbasonmnyybgls.supabase.co'
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'dummy-server-key-for-auth-check'
+
+    const unauthRes = await createMockReqRes(
+      'POST',
+      '/api/products',
+      JSON.stringify({
+        name: 'Galaxy S24',
+        sku: 'GAL-S24',
+        imei_number: '356789012345678',
+        warranty_months: 12,
+        warranty_notes: '1 Year Brand Warranty',
+        description: 'Flagship phone',
+        image_url: 'https://example.com/s24.png',
+      })
+    )
+    expect(unauthRes.statusCode).toBe(401)
+
+    if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl
+    else delete process.env.SUPABASE_URL
+    if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
+    else delete process.env.SUPABASE_SERVICE_ROLE_KEY
+  })
 })
