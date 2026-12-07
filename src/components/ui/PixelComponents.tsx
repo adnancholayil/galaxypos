@@ -1,0 +1,417 @@
+import React from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, ChevronRight, X } from 'lucide-react'
+
+export function PixelCard({
+  children,
+  className = '',
+  onClick,
+}: {
+  children: React.ReactNode
+  className?: string
+  onClick?: () => void
+}) {
+  const interactive = onClick
+    ? 'cursor-pointer hover:border-[#0b57d0]/40 dark:hover:border-[#a8c7fa]/45 hover:shadow-md transition-all duration-150 active:scale-[0.99]'
+    : ''
+  return (
+    <div onClick={onClick} className={`pixel-card ${interactive} ${className}`}>
+      {children}
+    </div>
+  )
+}
+
+interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: 'primary' | 'secondary' | 'tonal' | 'danger' | 'ghost'
+  size?: 'sm' | 'md' | 'lg'
+  loading?: boolean
+}
+
+export function PixelButton({
+  variant = 'primary',
+  size = 'md',
+  loading = false,
+  disabled,
+  className = '',
+  children,
+  ...rest
+}: ButtonProps) {
+  const variants = {
+    primary:
+      'bg-[#0b57d0] hover:bg-[#0842a0] text-white shadow-sm dark:bg-[#a8c7fa] dark:text-[#041e49] dark:hover:bg-[#d3e3fd]',
+    tonal:
+      'bg-[#d3e3fd] hover:bg-[#c2d7fa] text-[#041e49] dark:bg-[#0842a0] dark:text-[#d3e3fd] dark:hover:bg-[#0b57d0]',
+    secondary:
+      'bg-[var(--pixel-surface)] hover:bg-[var(--pixel-surface-container)] text-[var(--pixel-text)] border border-[var(--pixel-border)]',
+    danger: 'bg-[#b3261e] hover:bg-[#8c1d18] text-white shadow-sm dark:bg-[#f2b8b5] dark:text-[#601410]',
+    ghost: 'bg-transparent hover:bg-[var(--pixel-surface-container)] text-[var(--pixel-text)]',
+  }
+
+  const sizes = {
+    sm: 'h-8.5 px-3 text-xs font-medium rounded-xl gap-1.5',
+    md: 'h-10 px-4 text-xs sm:text-sm font-medium rounded-xl gap-1.5',
+    lg: 'h-11 px-5 text-sm font-medium rounded-xl gap-2',
+  }
+
+  return (
+    <button
+      disabled={disabled || loading}
+      className={`font-heading inline-flex items-center justify-center transition-all focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/40 disabled:opacity-50 disabled:pointer-events-none cursor-pointer ${variants[variant]} ${sizes[size]} ${className}`}
+      {...rest}
+    >
+      {loading && (
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+      )}
+      {children}
+    </button>
+  )
+}
+
+interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
+  label?: string
+  error?: string
+  hint?: string
+  leftIcon?: React.ReactNode
+  rightElement?: React.ReactNode
+}
+
+export const PixelInput = React.forwardRef<HTMLInputElement, InputProps>(
+  ({ label, error, hint, leftIcon, rightElement, className = '', id, ...rest }, ref) => {
+    const inputId = id || (label ? label.toLowerCase().replace(/[^a-z0-9]+/g, '-') : undefined)
+    return (
+      <div className="w-full space-y-1.5">
+        {label && (
+          <label
+            htmlFor={inputId}
+            className="block text-[11px] font-medium text-[var(--pixel-text-muted)]"
+          >
+            {label}
+          </label>
+        )}
+        <div className="relative flex items-center">
+          {leftIcon && (
+            <span className="pointer-events-none absolute left-3 text-[var(--pixel-text-muted)]">
+              {leftIcon}
+            </span>
+          )}
+          <input
+            ref={ref}
+            id={inputId}
+            className={`h-10 w-full rounded-xl border bg-[var(--pixel-surface)] px-3 text-sm font-normal text-[var(--pixel-text)] placeholder:text-slate-400 transition-colors focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${
+              leftIcon ? 'pl-9' : ''
+            } ${rightElement ? 'pr-10' : ''} ${
+              error
+                ? 'border-[#b3261e] focus:border-[#b3261e] focus:ring-[#b3261e]/20'
+                : 'border-[var(--pixel-border)]'
+            } ${className}`}
+            {...rest}
+          />
+          {rightElement && <div className="absolute right-2 flex items-center">{rightElement}</div>}
+        </div>
+        {error && <p className="text-xs font-bold text-[#b3261e] dark:text-[#f2b8b5]">{error}</p>}
+        {!error && hint && <p className="text-xs text-[var(--pixel-text-muted)]">{hint}</p>}
+      </div>
+    )
+  }
+)
+PixelInput.displayName = 'PixelInput'
+
+interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
+  label?: string
+  error?: string
+}
+
+export function PixelSelect({ label, error, className = '', id, children, ...rest }: SelectProps) {
+  const selectId = id || (label ? label.toLowerCase().replace(/[^a-z0-9]+/g, '-') : undefined)
+  return (
+    <div className="w-full space-y-1.5">
+      {label && (
+        <label
+          htmlFor={selectId}
+          className="block text-[11px] font-medium text-[var(--pixel-text-muted)]"
+        >
+          {label}
+        </label>
+      )}
+      <select
+        id={selectId}
+        className={`h-10 w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] px-3 text-sm font-normal text-[var(--pixel-text)] focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${className}`}
+        {...rest}
+      >
+        {children}
+      </select>
+      {error && <p className="text-xs font-medium text-[#b3261e]">{error}</p>}
+    </div>
+  )
+}
+
+interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label?: string
+}
+
+export function PixelTextarea({ label, className = '', id, ...rest }: TextareaProps) {
+  const areaId = id || (label ? label.toLowerCase().replace(/[^a-z0-9]+/g, '-') : undefined)
+  return (
+    <div className="w-full space-y-1.5">
+      {label && (
+        <label
+          htmlFor={areaId}
+          className="block text-[11px] font-medium text-[var(--pixel-text-muted)]"
+        >
+          {label}
+        </label>
+      )}
+      <textarea
+        id={areaId}
+        className={`w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] p-3 text-sm font-normal text-[var(--pixel-text)] placeholder:text-slate-400 focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 ${className}`}
+        {...rest}
+      />
+    </div>
+  )
+}
+
+export function PixelBadge({
+  children,
+  tone = 'neutral',
+  className = '',
+}: {
+  children: React.ReactNode
+  tone?: 'neutral' | 'blue' | 'green' | 'amber' | 'red'
+  className?: string
+}) {
+  const tones = {
+    neutral: 'bg-[var(--pixel-surface-container)] text-[var(--pixel-text)]',
+    blue: 'bg-[#d3e3fd] text-[#041e49] dark:bg-[#0842a0] dark:text-[#d3e3fd]',
+    green: 'bg-[#c4eed0] text-[#072711] dark:bg-[#0f5223] dark:text-[#c4eed0]',
+    amber: 'bg-[#ffdf99] text-[#281800] dark:bg-[#5c4000] dark:text-[#ffdf99]',
+    red: 'bg-[#f9dedc] text-[#410e0b] dark:bg-[#8c1d18] dark:text-[#f9dedc]',
+  }
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${tones[tone]} ${className}`}
+    >
+      {children}
+    </span>
+  )
+}
+
+export function PixelModal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  maxWidth = 'max-w-lg',
+}: {
+  open: boolean
+  onClose: () => void
+  title: string
+  subtitle?: string
+  children: React.ReactNode
+  maxWidth?: string
+}) {
+  if (!open) return null
+  return (
+    <div className="no-print fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+      <div
+        className={`w-full ${maxWidth} max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] p-4 sm:p-5 shadow-2xl`}
+      >
+        <div className="mb-3.5 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-semibold text-[var(--pixel-text)]">{title}</h2>
+            {subtitle && <p className="text-xs sm:text-sm font-normal text-[var(--pixel-text-muted)]">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full p-2.5 text-[var(--pixel-text-muted)] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+            aria-label="Close modal"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export interface BreadcrumbItem {
+  label: string
+  to?: string
+}
+
+export function PageHeader({
+  title,
+  subtitle,
+  backTo = '/',
+  breadcrumbs,
+  actions,
+}: {
+  title: string
+  subtitle?: string
+  backTo?: string
+  breadcrumbs?: BreadcrumbItem[]
+  actions?: React.ReactNode
+}) {
+  const navigate = useNavigate()
+
+  const handleBack = () => {
+    if (window.history.state && typeof window.history.state.idx === 'number' && window.history.state.idx > 0) {
+      navigate(-1)
+    } else {
+      navigate(backTo)
+    }
+  }
+
+  return (
+    <div className="no-print mb-4 space-y-2">
+      {breadcrumbs && breadcrumbs.length > 0 && (
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-[11px] font-medium text-[var(--pixel-text-muted)]">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] cursor-pointer"
+          >
+            Apps Menu
+          </button>
+          {breadcrumbs.map((bc, idx) => (
+            <React.Fragment key={idx}>
+              <ChevronRight className="h-3 w-3 shrink-0 opacity-60" />
+              {bc.to ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(bc.to!)}
+                  className="hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] cursor-pointer"
+                >
+                  {bc.label}
+                </button>
+              ) : (
+                <span className="font-medium text-[var(--pixel-text)]">{bc.label}</span>
+              )}
+            </React.Fragment>
+          ))}
+        </nav>
+      )}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleBack}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] text-[var(--pixel-text)] transition-colors hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+            aria-label="Go back"
+            title="Back"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-[var(--pixel-text)]">
+              {title}
+            </h1>
+            {subtitle && (
+              <p className="text-xs sm:text-sm text-[var(--pixel-text-muted)]">{subtitle}</p>
+            )}
+          </div>
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+    </div>
+  )
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon: React.ReactNode
+  title: string
+  description: string
+  action?: React.ReactNode
+}) {
+  return (
+    <div className="pixel-card flex flex-col items-center justify-center px-4 py-10 text-center">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#d3e3fd] text-[#041e49] dark:bg-[#0842a0] dark:text-[#d3e3fd]">
+        {icon}
+      </div>
+      <h3 className="text-base font-semibold text-[var(--pixel-text)]">{title}</h3>
+      <p className="mt-1 max-w-md text-xs sm:text-sm font-normal text-[var(--pixel-text-muted)]">{description}</p>
+      {action && <div className="mt-5">{action}</div>}
+    </div>
+  )
+}
+
+export function SkeletonBox({ className = '' }: { className?: string }) {
+  return (
+    <div className={`animate-pulse rounded-3xl bg-slate-200/80 dark:bg-slate-800/80 ${className}`} />
+  )
+}
+
+export function PageSkeleton() {
+  return (
+    <div className="space-y-5 w-full">
+      <div className="flex items-center gap-3.5">
+        <SkeletonBox className="h-12 w-12 rounded-full" />
+        <div className="space-y-2">
+          <SkeletonBox className="h-7 w-56" />
+          <SkeletonBox className="h-4 w-72" />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <SkeletonBox className="h-32" />
+        <SkeletonBox className="h-32" />
+        <SkeletonBox className="h-32" />
+        <SkeletonBox className="h-32" />
+      </div>
+      <SkeletonBox className="h-72 w-full" />
+    </div>
+  )
+}
+
+export function TableSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <div className="pixel-card p-5 space-y-3">
+      <SkeletonBox className="h-11 w-full" />
+      {Array.from({ length: rows }).map((_, i) => (
+        <SkeletonBox key={i} className="h-13 w-full" />
+      ))}
+    </div>
+  )
+}
+
+export function PaginationBar({
+  page,
+  totalPages,
+  totalItems,
+  pageSize,
+  onPageChange,
+}: {
+  page: number
+  totalPages: number
+  totalItems: number
+  pageSize: number
+  onPageChange: (next: number) => void
+}) {
+  if (totalItems <= pageSize) return null
+  const start = (page - 1) * pageSize + 1
+  const end = Math.min(page * pageSize, totalItems)
+  return (
+    <div className="no-print flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-[var(--pixel-border)] text-xs sm:text-sm font-medium text-[var(--pixel-text-muted)]">
+      <span>
+        Showing {start}–{end} of {totalItems}
+      </span>
+      <div className="flex items-center gap-2">
+        <PixelButton size="sm" variant="secondary" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+          Previous
+        </PixelButton>
+        <span className="font-bold text-[var(--pixel-text)]">
+          Page {page} / {totalPages}
+        </span>
+        <PixelButton size="sm" variant="secondary" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
+          Next
+        </PixelButton>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --pixel-bg: #f0f4f9;
+    --pixel-surface: #ffffff;
+    --pixel-surface-container: #e9eef6;
+    --pixel-surface-tonal: #d3e3fd;
+    --pixel-border: #dde3ea;
+    --pixel-text: #1f1f1f;
+    --pixel-text-muted: #444746;
+    --pixel-primary: #0b57d0;
+    --pixel-primary-hover: #0842a0;
+    --pixel-primary-container: #d3e3fd;
+    --pixel-primary-on-container: #041e49;
+    --pixel-secondary-container: #c2e7ff;
+    --pixel-tertiary-container: #c4eed0;
+  }
+
+  .dark {
+    --pixel-bg: #111318;
+    --pixel-surface: #1b1e24;
+    --pixel-surface-container: #242830;
+    --pixel-surface-tonal: #004a77;
+    --pixel-border: #2f3540;
+    --pixel-text: #e3e3e3;
+    --pixel-text-muted: #c4c7c5;
+    --pixel-primary: #a8c7fa;
+    --pixel-primary-hover: #d3e3fd;
+    --pixel-primary-container: #0842a0;
+    --pixel-primary-on-container: #d3e3fd;
+    --pixel-secondary-container: #004a77;
+    --pixel-tertiary-container: #0f5223;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100vw;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    font-family: 'Inter', 'Noto Sans Malayalam', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: 'Poppins', 'Inter', 'Noto Sans Malayalam', system-ui, sans-serif;
+    letter-spacing: -0.015em;
+  }
+
+  body {
+    background-color: var(--pixel-bg);
+    color: var(--pixel-text);
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+}
+
+@layer utilities {
+  .font-heading {
+    font-family: 'Poppins', 'Inter', 'Noto Sans Malayalam', system-ui, sans-serif;
+  }
+
+  .pixel-card {
+    background-color: var(--pixel-surface);
+    border: 1px solid var(--pixel-border);
+    border-radius: 0.875rem;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .pixel-surface-tonal {
+    background-color: var(--pixel-surface-tonal);
+  }
+
+  .pixel-surface-container {
+    background-color: var(--pixel-surface-container);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}

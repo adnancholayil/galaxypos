@@ -1,0 +1,182 @@
+import React, { Suspense, lazy } from 'react'
+import { BrowserRouter, Route, Routes, useNavigate } from 'react-router-dom'
+import { AuthProvider, useAuth } from './context/AuthContext'
+import { ShopProvider } from './context/ShopContext'
+import { ThemeProvider } from './context/ThemeContext'
+import { ToastProvider } from './context/ToastContext'
+import { AppShell } from './components/AppShell'
+import { PageSkeleton, PixelButton, PixelCard } from './components/ui/PixelComponents'
+import { LoginPage } from './pages/LoginPage'
+import { MenuPage } from './pages/MenuPage'
+import { NewSalePage } from './pages/NewSalePage'
+import { ProductSearchPage } from './pages/ProductSearchPage'
+
+// Lazy-load secondary pages for ultra-fast startup and code splitting
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+)
+const ProductsListPage = lazy(() =>
+  import('./pages/ProductsListPage').then((m) => ({ default: m.ProductsListPage }))
+)
+const ProductFormPage = lazy(() =>
+  import('./pages/ProductFormPage').then((m) => ({ default: m.ProductFormPage }))
+)
+const ProductImportExportPage = lazy(() =>
+  import('./pages/ProductImportExportPage').then((m) => ({ default: m.ProductImportExportPage }))
+)
+const ProductDetailPage = lazy(() =>
+  import('./pages/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
+)
+const SaleInvoicePage = lazy(() =>
+  import('./pages/SaleInvoicePage').then((m) => ({ default: m.SaleInvoicePage }))
+)
+const SalesHistoryPage = lazy(() =>
+  import('./pages/SalesHistoryPage').then((m) => ({ default: m.SalesHistoryPage }))
+)
+const StockManagementPage = lazy(() =>
+  import('./pages/StockManagementPage').then((m) => ({ default: m.StockManagementPage }))
+)
+const PurchasesPage = lazy(() =>
+  import('./pages/PurchasesPage').then((m) => ({ default: m.PurchasesPage }))
+)
+const ServiceChargesPage = lazy(() =>
+  import('./pages/ServiceChargesPage').then((m) => ({ default: m.ServiceChargesPage }))
+)
+const RepairJobsPage = lazy(() =>
+  import('./pages/RepairJobsPage').then((m) => ({ default: m.RepairJobsPage }))
+)
+const ProfitCalculatorPage = lazy(() =>
+  import('./pages/ProfitCalculatorPage').then((m) => ({ default: m.ProfitCalculatorPage }))
+)
+const DailyReportPage = lazy(() =>
+  import('./pages/DailyReportPage').then((m) => ({ default: m.DailyReportPage }))
+)
+const ProfitLossPage = lazy(() =>
+  import('./pages/ProfitLossPage').then((m) => ({ default: m.ProfitLossPage }))
+)
+const DailyCashSummaryPage = lazy(() =>
+  import('./pages/DailyCashSummaryPage').then((m) => ({ default: m.DailyCashSummaryPage }))
+)
+const CustomersPage = lazy(() =>
+  import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage }))
+)
+const SuppliersPage = lazy(() =>
+  import('./pages/SuppliersPage').then((m) => ({ default: m.SuppliersPage }))
+)
+const ExpensesPage = lazy(() =>
+  import('./pages/ExpensesPage').then((m) => ({ default: m.ExpensesPage }))
+)
+const PaymentsPage = lazy(() =>
+  import('./pages/PaymentsPage').then((m) => ({ default: m.PaymentsPage }))
+)
+const SalesReturnsPage = lazy(() =>
+  import('./pages/SalesReturnsPage').then((m) => ({ default: m.SalesReturnsPage }))
+)
+const ExchangeManagementPage = lazy(() =>
+  import('./pages/ExchangeManagementPage').then((m) => ({ default: m.ExchangeManagementPage }))
+)
+const BarcodeManagementPage = lazy(() =>
+  import('./pages/BarcodeManagementPage').then((m) => ({ default: m.BarcodeManagementPage }))
+)
+const LowStockAlertsPage = lazy(() =>
+  import('./pages/LowStockAlertsPage').then((m) => ({ default: m.LowStockAlertsPage }))
+)
+const WarrantyTrackingPage = lazy(() =>
+  import('./pages/WarrantyTrackingPage').then((m) => ({ default: m.WarrantyTrackingPage }))
+)
+const BackupRestorePage = lazy(() =>
+  import('./pages/BackupRestorePage').then((m) => ({ default: m.BackupRestorePage }))
+)
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+)
+
+function NotFoundPage() {
+  const navigate = useNavigate()
+  return (
+    <PixelCard className="mx-auto max-w-md p-8 text-center space-y-4">
+      <h2 className="text-2xl font-extrabold text-[var(--pixel-text)]">Page Not Found</h2>
+      <p className="text-sm font-medium text-[var(--pixel-text-muted)]">
+        The POS page you requested does not exist or has been moved.
+      </p>
+      <PixelButton onClick={() => navigate('/')}>Back to App Menu</PixelButton>
+    </PixelCard>
+  )
+}
+
+function AuthenticatedShell({ children }: { children: React.ReactNode }) {
+  const { session, loading } = useAuth()
+
+  if (loading) {
+    return (
+      <div className="w-full px-4 py-8">
+        <PageSkeleton />
+      </div>
+    )
+  }
+
+  if (!session) {
+    return <LoginPage />
+  }
+
+  return <>{children}</>
+}
+
+export function App() {
+  return (
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <ShopProvider>
+            <BrowserRouter>
+              <AuthenticatedShell>
+                <Suspense fallback={<PageSkeleton />}>
+                  <Routes>
+                    <Route element={<AppShell />}>
+                      <Route index element={<MenuPage />} />
+                      <Route path="/dashboard" element={<DashboardPage />} />
+                      <Route path="/pos" element={<NewSalePage />} />
+                      <Route path="/sales/new" element={<NewSalePage />} />
+                      <Route path="/sales/history" element={<SalesHistoryPage />} />
+                      <Route path="/sales/invoice/:id" element={<SaleInvoicePage />} />
+                      <Route path="/products" element={<ProductsListPage />} />
+                      <Route path="/products/search" element={<ProductSearchPage />} />
+                      <Route path="/products/new" element={<ProductFormPage />} />
+                      <Route path="/products/import" element={<ProductImportExportPage />} />
+                      <Route path="/products/:id" element={<ProductDetailPage />} />
+                      <Route path="/products/:id/edit" element={<ProductFormPage />} />
+                      <Route path="/stock" element={<StockManagementPage initialTab="inventory" />} />
+                      <Route path="/stock/adjustment" element={<StockManagementPage initialTab="inventory" />} />
+                      <Route path="/purchases" element={<PurchasesPage />} />
+                      <Route path="/customers" element={<CustomersPage />} />
+                      <Route path="/suppliers" element={<SuppliersPage />} />
+                      <Route path="/services" element={<ServiceChargesPage />} />
+                      <Route path="/services/jobs" element={<RepairJobsPage />} />
+                      <Route path="/expenses" element={<ExpensesPage />} />
+                      <Route path="/payments" element={<PaymentsPage />} />
+                      <Route path="/returns" element={<SalesReturnsPage />} />
+                      <Route path="/exchanges" element={<ExchangeManagementPage />} />
+                      <Route path="/barcodes" element={<BarcodeManagementPage />} />
+                      <Route path="/reports" element={<DailyReportPage />} />
+                      <Route path="/reports/daily" element={<DailyReportPage />} />
+                      <Route path="/reports/profit-loss" element={<ProfitLossPage />} />
+                      <Route path="/reports/daily-cash" element={<DailyCashSummaryPage />} />
+                      <Route path="/alerts/low-stock" element={<LowStockAlertsPage />} />
+                      <Route path="/warranty" element={<WarrantyTrackingPage />} />
+                      <Route path="/profit-calculator" element={<ProfitCalculatorPage />} />
+                      <Route path="/backup" element={<BackupRestorePage />} />
+                      <Route path="/settings" element={<SettingsPage />} />
+                      <Route path="*" element={<NotFoundPage />} />
+                    </Route>
+                  </Routes>
+                </Suspense>
+              </AuthenticatedShell>
+            </BrowserRouter>
+          </ShopProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
+  )
+}
+
+export default App

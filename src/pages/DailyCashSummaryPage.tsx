@@ -1,0 +1,283 @@
+import React, { useCallback, useEffect, useState } from 'react'
+import { CheckCircle2, Lock, Printer, Wallet } from 'lucide-react'
+import { apiGet, apiPost } from '../lib/api'
+import { useShop } from '../context/ShopContext'
+import { useToast } from '../context/ToastContext'
+import { formatINR, formatISTDateTime, roundMoney, toISTDateString } from '../lib/format'
+import type { DailyCashClosing } from '../types/database'
+import { PageHeader, PixelBadge, PixelButton, PixelCard, PixelInput, PixelTextarea } from '../components/ui/PixelComponents'
+
+interface CashPreview {
+  cash_sales: number
+  upi_sales: number
+  card_sales: number
+  bank_transfer_sales: number
+  other_sales: number
+  cash_dues_collected: number
+  cash_expenses: number
+  cash_refunds: number
+  cash_paid_suppliers: number
+}
+
+export function DailyCashSummaryPage() {
+  const { health, syncTick, triggerSyncRefresh } = useShop()
+  const { showToast } = useToast()
+  const [date, setDate] = useState(() => toISTDateString())
+  const [preview, setPreview] = useState<CashPreview>({
+    cash_sales: 0,
+    upi_sales: 0,
+    card_sales: 0,
+    bank_transfer_sales: 0,
+    other_sales: 0,
+    cash_dues_collected: 0,
+    cash_expenses: 0,
+    cash_refunds: 0,
+    cash_paid_suppliers: 0,
+  })
+  const [closedRecord, setClosedRecord] = useState<DailyCashClosing | null>(null)
+  const [history, setHistory] = useState<DailyCashClosing[]>([])
+  const [openingCash, setOpeningCash] = useState('0')
+  const [actualCash, setActualCash] = useState('')
+  const [closingNotes, setClosingNotes] = useState('')
+  const [closing, setClosing] = useState(false)
+  const [loading, setLoading] = useState(true)
+
+  const loadData = useCallback(async () => {
+    if (!health.ok) {
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    try {
+      const res = await apiGet<{
+        closedRecord: DailyCashClosing | null
+        history: DailyCashClosing[]
+        preview: CashPreview
+      }>(`/api/cash-closing?date=${encodeURIComponent(date)}`)
+      setClosedRecord(res.closedRecord || null)
+      setHistory(res.history || [])
+      if (res.preview) setPreview(res.preview)
+      if (!res.closedRecord && res.history?.[0]) {
+        setOpeningCash(String(res.history[0].actual_cash ?? 0))
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [health.ok, date])
+
+  useEffect(() => {
+    loadData()
+  }, [loadData, syncTick])
+
+  const expectedCash = roundMoney(
+    Number(openingCash || 0) +
+      preview.cash_sales +
+      preview.cash_dues_collected -
+      (preview.cash_expenses + preview.cash_refunds + preview.cash_paid_suppliers)
+  )
+  const actualNum = actualCash === '' ? expectedCash : Number(actualCash || 0)
+  const cashDifference = roundMoney(actualNum - expectedCash)
+  const digitalTotal = roundMoney(preview.upi_sales + preview.card_sales + preview.bank_transfer_sales + preview.other_sales)
+
+  const handleCloseDay = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (closedRecord) return
+    setClosing(true)
+    try {
+      await apiPost('/api/cash-closing', {
+        business_date: date,
+        opening_cash: Number(openingCash || 0),
+        actual_cash: actualNum,
+        notes: closingNotes.trim(),
+      })
+      showToast(`Daily cash register closed cleanly for ${date}!`, 'success')
+      triggerSyncRefresh()
+      await loadData()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not close business day', 'error')
+    } finally {
+      setClosing(false)
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Daily Cash Closing"
+        subtitle={`Physical drawer cash, digital UPI/card/bank separation & end-of-day register for ${date} (IST)`}
+        breadcrumbs={[{ label: 'Daily Cash Closing' }]}
+        actions={
+          <PixelButton variant="secondary" onClick={() => window.print()}>
+            <Printer className="h-4 w-4" />
+            Print Closing Sheet
+          </PixelButton>
+        }
+      />
+
+      <PixelCard className="no-print flex flex-wrap items-end justify-between gap-4 p-4">
+        <div className="w-60">
+          <PixelInput label="Business Date (IST)" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </div>
+        {closedRecord ? (
+          <PixelBadge tone="green">
+            <Lock className="h-3.5 w-3.5 mr-1 inline" /> Day Closed on {formatISTDateTime(closedRecord.closed_at)}
+          </PixelBadge>
+        ) : (
+          <PixelBadge tone="amber">Register Open — Ready for EOD Closing</PixelBadge>
+        )}
+      </PixelCard>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <PixelCard className="p-5">
+          <div className="flex items-center gap-2 text-[#0b57d0]">
+            <Wallet className="h-5 w-5" />
+            <p className="text-xs font-extrabold uppercase">Expected Physical Cash</p>
+          </div>
+          <p className="mt-2 text-2xl font-extrabold">
+            {loading ? '—' : formatINR(closedRecord ? closedRecord.expected_cash : expectedCash)}
+          </p>
+          <p className="mt-1 text-xs text-[var(--pixel-text-muted)]">
+            Excludes UPI, Card &amp; Bank transfers automatically
+          </p>
+        </PixelCard>
+
+        <PixelCard className="p-5">
+          <p className="text-xs font-extrabold uppercase text-emerald-700">Digital Receipts (Non-Cash)</p>
+          <p className="mt-2 text-2xl font-extrabold text-emerald-600">{loading ? '—' : formatINR(digitalTotal)}</p>
+          <p className="mt-1 text-xs text-[var(--pixel-text-muted)]">
+            UPI {formatINR(preview.upi_sales)} • Card {formatINR(preview.card_sales)} • Bank {formatINR(preview.bank_transfer_sales)}
+          </p>
+        </PixelCard>
+
+        <PixelCard className="p-5">
+          <p className="text-xs font-extrabold uppercase text-rose-700">Physical Cash Outflows</p>
+          <p className="mt-2 text-2xl font-extrabold text-rose-600">
+            {loading
+              ? '—'
+              : formatINR(preview.cash_expenses + preview.cash_refunds + preview.cash_paid_suppliers)}
+          </p>
+          <p className="mt-1 text-xs text-[var(--pixel-text-muted)]">
+            Exp {formatINR(preview.cash_expenses)} • Refunds {formatINR(preview.cash_refunds)} • Suppliers {formatINR(preview.cash_paid_suppliers)}
+          </p>
+        </PixelCard>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <PixelCard className="p-5 space-y-3 text-sm">
+          <h2 className="text-base font-extrabold">Physical Cash Breakdown ({date})</h2>
+          <div className="space-y-2">
+            <div className="flex justify-between">
+              <span>Opening Cash</span>
+              <span className="font-bold">{formatINR(closedRecord ? closedRecord.opening_cash : Number(openingCash || 0))}</span>
+            </div>
+            <div className="flex justify-between text-emerald-600">
+              <span>+ Cash Sales</span>
+              <span className="font-bold">+ {formatINR(preview.cash_sales)}</span>
+            </div>
+            <div className="flex justify-between text-emerald-600">
+              <span>+ Cash Received (Old Customer Dues)</span>
+              <span className="font-bold">+ {formatINR(preview.cash_dues_collected)}</span>
+            </div>
+            <div className="flex justify-between text-rose-600">
+              <span>− Cash Expenses</span>
+              <span className="font-bold">− {formatINR(preview.cash_expenses)}</span>
+            </div>
+            <div className="flex justify-between text-rose-600">
+              <span>− Cash Refunds</span>
+              <span className="font-bold">− {formatINR(preview.cash_refunds)}</span>
+            </div>
+            <div className="flex justify-between text-rose-600">
+              <span>− Cash Paid to Suppliers</span>
+              <span className="font-bold">− {formatINR(preview.cash_paid_suppliers)}</span>
+            </div>
+            <div className="flex justify-between border-t border-[var(--pixel-border)] pt-2.5 text-base font-extrabold">
+              <span>Expected Physical Cash</span>
+              <span>{formatINR(closedRecord ? closedRecord.expected_cash : expectedCash)}</span>
+            </div>
+          </div>
+        </PixelCard>
+
+        <PixelCard className="p-5">
+          {closedRecord ? (
+            <div className="space-y-3 text-sm">
+              <div className="flex items-center gap-2 text-emerald-600 font-extrabold text-base">
+                <CheckCircle2 className="h-5 w-5" />
+                Business Day Closed &amp; Locked
+              </div>
+              <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[var(--pixel-surface-container)] p-4">
+                <div>
+                  <p className="text-xs text-[var(--pixel-text-muted)]">Actual Cash Counted</p>
+                  <p className="text-lg font-extrabold">{formatINR(closedRecord.actual_cash)}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-[var(--pixel-text-muted)]">Drawer Difference</p>
+                  <p className={`text-lg font-extrabold ${closedRecord.difference === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                    {formatINR(closedRecord.difference)}
+                  </p>
+                </div>
+              </div>
+              {closedRecord.notes && <p className="text-xs text-[var(--pixel-text-muted)]">Notes: {closedRecord.notes}</p>}
+            </div>
+          ) : (
+            <form onSubmit={handleCloseDay} className="space-y-4">
+              <h2 className="text-base font-extrabold">Submit Physical Cash Count &amp; Close Day</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <PixelInput label="Opening Cash (₹)" type="number" step="0.01" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} />
+                <PixelInput label="Actual Cash Counted (₹)" type="number" step="0.01" min="0" placeholder={String(expectedCash)} value={actualCash} onChange={(e) => setActualCash(e.target.value)} required />
+              </div>
+              <div className="flex items-center justify-between rounded-2xl bg-[var(--pixel-surface-container)] px-4 py-2.5 text-xs font-bold">
+                <span>Difference (Actual − Expected)</span>
+                <span className={cashDifference === 0 ? 'text-emerald-600' : cashDifference > 0 ? 'text-blue-600' : 'text-rose-600'}>
+                  {formatINR(cashDifference)}
+                </span>
+              </div>
+              <PixelTextarea label="Closing Notes" rows={2} value={closingNotes} onChange={(e) => setClosingNotes(e.target.value)} />
+              <div className="flex justify-end">
+                <PixelButton type="submit" loading={closing}>
+                  <Lock className="h-4 w-4" />
+                  Close Business Day ({date})
+                </PixelButton>
+              </div>
+            </form>
+          )}
+        </PixelCard>
+      </div>
+
+      {history.length > 0 && (
+        <PixelCard className="overflow-hidden">
+          <div className="p-4 border-b border-[var(--pixel-border)]">
+            <h2 className="text-sm font-extrabold">Recent Daily Closings</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[var(--pixel-surface-container)] uppercase text-[var(--pixel-text-muted)]">
+                <tr>
+                  <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3 text-right">Cash Sales</th>
+                  <th className="px-4 py-3 text-right">UPI + Card</th>
+                  <th className="px-4 py-3 text-right">Expected Cash</th>
+                  <th className="px-4 py-3 text-right">Actual Cash</th>
+                  <th className="px-4 py-3 text-right">Diff</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--pixel-border)]">
+                {history.map((h) => (
+                  <tr key={h.id}>
+                    <td className="px-4 py-3 font-bold">{h.business_date}</td>
+                    <td className="px-4 py-3 text-right">{formatINR(h.cash_sales)}</td>
+                    <td className="px-4 py-3 text-right">{formatINR(h.upi_sales + h.card_sales + h.bank_transfer_sales)}</td>
+                    <td className="px-4 py-3 text-right">{formatINR(h.expected_cash)}</td>
+                    <td className="px-4 py-3 text-right font-bold">{formatINR(h.actual_cash)}</td>
+                    <td className={`px-4 py-3 text-right font-bold ${h.difference === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                      {formatINR(h.difference)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </PixelCard>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { AlertTriangle, ShoppingBag, SlidersHorizontal } from 'lucide-react'
+import { apiGet } from '../lib/api'
+import { useShop } from '../context/ShopContext'
+import { formatINR } from '../lib/format'
+import type { Product } from '../types/database'
+import { EmptyState, PageHeader, PixelBadge, PixelButton, PixelCard } from '../components/ui/PixelComponents'
+
+export function LowStockAlertsPage() {
+  const { health, syncTick } = useShop()
+  const navigate = useNavigate()
+  const [products, setProducts] = useState<Product[]>([])
+  const [loading, setLoading] = useState(true)
+
+  const loadLowStock = useCallback(async () => {
+    if (!health.ok) {
+      setLoading(false)
+      return
+    }
+    try {
+      const res = await apiGet<{ products: Product[] }>('/api/products')
+      const low = (res.products || [])
+        .filter((p) => p.quantity <= p.min_stock_level)
+        .sort((a, b) => a.quantity - b.quantity)
+      setProducts(low)
+    } finally {
+      setLoading(false)
+    }
+  }, [health.ok])
+
+  useEffect(() => {
+    loadLowStock()
+  }, [loadLowStock, syncTick])
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Low Stock Alerts"
+        subtitle="Products at or below their minimum stock threshold"
+        breadcrumbs={[{ label: 'Low Stock Alerts' }]}
+        actions={
+          <PixelButton onClick={() => navigate('/purchases')}>
+            <ShoppingBag className="h-4 w-4" />
+            Record Purchase Restock
+          </PixelButton>
+        }
+      />
+
+      {!loading && products.length === 0 ? (
+        <EmptyState
+          icon={<AlertTriangle className="h-7 w-7" />}
+          title="No low-stock products"
+          description="All active smartphones, accessories, and spare parts are above minimum stock levels."
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {products.map((p) => (
+            <PixelCard key={p.id} className="flex items-center justify-between gap-3 p-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <PixelBadge tone={p.quantity === 0 ? 'red' : 'amber'}>
+                    {p.quantity === 0 ? 'OUT OF STOCK' : `${p.quantity} LEFT`}
+                  </PixelBadge>
+                  <span className="text-xs text-slate-500">Min: {p.min_stock_level}</span>
+                </div>
+                <h3 className="mt-1 truncate text-base font-bold text-slate-900 dark:text-white">{p.name}</h3>
+                <p className="text-xs text-slate-500">
+                  SKU: {p.sku} • Selling: {formatINR(p.selling_price)}
+                </p>
+              </div>
+              <PixelButton
+                size="sm"
+                variant="tonal"
+                onClick={() => navigate(`/stock/adjustment?product=${p.id}`)}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Restock / Adjust
+              </PixelButton>
+            </PixelCard>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,910 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  CheckCircle2,
+  CloudOff,
+  Minus,
+  Plus,
+  ScanBarcode,
+  Search,
+  ShoppingCart,
+  Trash2,
+  User,
+} from 'lucide-react'
+import { apiGet, apiGetWithCache, apiPost, OfflineError } from '../lib/api'
+import { useShop } from '../context/ShopContext'
+import { useToast } from '../context/ToastContext'
+import { useDebouncedValue } from '../lib/hooks'
+import {
+  clearSavedCart,
+  enqueueOfflineBill,
+  readSavedCart,
+  writeSavedCart,
+} from '../lib/offlineQueue'
+import { calculateCartTotals } from '../lib/calculations'
+import { formatINR, generateIdempotencyKey } from '../lib/format'
+import type {
+  Customer,
+  PaymentMethod,
+  Product,
+  ProductImei,
+  ProductVariant,
+} from '../types/database'
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
+import {
+  PageHeader,
+  PixelBadge,
+  PixelButton,
+  PixelCard,
+  PixelInput,
+  PixelModal,
+  PixelSelect,
+  SkeletonBox,
+} from '../components/ui/PixelComponents'
+
+interface CartItem {
+  key: string
+  product: Product
+  variant?: ProductVariant | null
+  quantity: number
+  unitPrice: number
+  discount: number
+  taxRate: number
+  imeiId?: string | null
+  imeiNumber: string
+}
+
+interface PersistedCartState {
+  cart: CartItem[]
+  invoiceDiscount: string
+  taxRate: string
+  paymentMethod: PaymentMethod
+  isPartialPayment: boolean
+  paidAmount: string
+  isSplitPayment?: boolean
+  splitCash?: string
+  splitUpi?: string
+  splitCard?: string
+  selectedCustomerId: string
+  customerName: string
+  customerPhone: string
+  notes: string
+}
+
+export function NewSalePage() {
+  const { health, isFeatureEnabled, isOnline, queuedBills, syncTick, triggerSyncRefresh, refreshQueueState, getSettingValue } =
+    useShop()
+  const { showToast } = useToast()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  const defaultTax = Number(getSettingValue('invoice', { default_tax_rate: 0 }).default_tax_rate ?? 0)
+  const saved = useMemo(() => readSavedCart<PersistedCartState>(), [])
+
+  const [products, setProducts] = useState<Product[]>([])
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [availableImeis, setAvailableImeis] = useState<ProductImei[]>([])
+  const [loadingProducts, setLoadingProducts] = useState(true)
+  const [query, setQuery] = useState('')
+  const debouncedQuery = useDebouncedValue(query, 120)
+
+  const [cart, setCart] = useState<CartItem[]>(() =>
+    (saved?.cart || []).map((c) => ({ ...c, key: c.key || c.product.id }))
+  )
+  const [invoiceDiscount, setInvoiceDiscount] = useState(() => saved?.invoiceDiscount ?? '0')
+  const [taxRate, setTaxRate] = useState(() => saved?.taxRate ?? String(defaultTax))
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() => saved?.paymentMethod ?? 'cash')
+  const [isPartialPayment, setIsPartialPayment] = useState(() => saved?.isPartialPayment ?? false)
+  const [paidAmount, setPaidAmount] = useState(() => saved?.paidAmount ?? '')
+  const [isSplitPayment, setIsSplitPayment] = useState(() => saved?.isSplitPayment ?? false)
+  const [splitCash, setSplitCash] = useState(() => saved?.splitCash ?? '0')
+  const [splitUpi, setSplitUpi] = useState(() => saved?.splitUpi ?? '0')
+  const [splitCard, setSplitCard] = useState(() => saved?.splitCard ?? '0')
+  const [selectedCustomerId, setSelectedCustomerId] = useState(() => saved?.selectedCustomerId ?? '')
+  const [customerName, setCustomerName] = useState(() => saved?.customerName ?? '')
+  const [customerPhone, setCustomerPhone] = useState(() => saved?.customerPhone ?? '')
+  const [notes, setNotes] = useState(() => saved?.notes ?? '')
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey())
+
+  const [variantPickProduct, setVariantPickProduct] = useState<Product | null>(null)
+  const [quickCustOpen, setQuickCustOpen] = useState(false)
+  const [quickCustName, setQuickCustName] = useState('')
+  const [quickCustPhone, setQuickCustPhone] = useState('')
+  const [savingCust, setSavingCust] = useState(false)
+
+  // Persist cart state across accidental refreshes
+  useEffect(() => {
+    writeSavedCart<PersistedCartState>({
+      cart,
+      invoiceDiscount,
+      taxRate,
+      paymentMethod,
+      isPartialPayment,
+      paidAmount,
+      isSplitPayment,
+      splitCash,
+      splitUpi,
+      splitCard,
+      selectedCustomerId,
+      customerName,
+      customerPhone,
+      notes,
+    })
+  }, [
+    cart,
+    invoiceDiscount,
+    taxRate,
+    paymentMethod,
+    isPartialPayment,
+    paidAmount,
+    isSplitPayment,
+    splitCash,
+    splitUpi,
+    splitCard,
+    selectedCustomerId,
+    customerName,
+    customerPhone,
+    notes,
+  ])
+
+  const loadData = useCallback(async () => {
+    if (!health.ok && isOnline) {
+      setLoadingProducts(false)
+      return
+    }
+    try {
+      const [pRes, cRes, imRes] = await Promise.all([
+        apiGetWithCache<{ products: Product[] }>('products', '/api/products'),
+        apiGetWithCache<{ customers: Customer[] }>('customers', '/api/customers'),
+        apiGet<{ imeis: ProductImei[] }>('/api/imeis?status=available').catch(() => ({ imeis: [] })),
+      ])
+      const loadedProducts = pRes.data.products || []
+      setProducts(loadedProducts)
+      setCustomers(cRes.data.customers || [])
+      setAvailableImeis(imRes.imeis || [])
+      setCart((prev) =>
+        prev.map((item) => {
+          const fresh = loadedProducts.find((p) => p.id === item.product.id)
+          if (!fresh) return item
+          return { ...item, product: fresh, quantity: Math.min(item.quantity, Math.max(fresh.quantity, 1)) }
+        })
+      )
+    } catch {
+      // ignore if offline with empty cache
+    } finally {
+      setLoadingProducts(false)
+    }
+  }, [health.ok, isOnline])
+
+  useEffect(() => {
+    loadData()
+  }, [loadData, syncTick])
+
+  const addVariantOrBaseToCart = useCallback(
+    (product: Product, variant?: ProductVariant | null, presetImei?: ProductImei | null) => {
+      const availQty = variant ? variant.quantity : product.quantity
+      if (availQty <= 0 && !isFeatureEnabled('allow_negative_stock')) {
+        showToast(`"${product.name}"${variant ? ` (${variant.variant_name})` : ''} is out of stock.`, 'warning')
+        return
+      }
+      const key = `${product.id}:${variant?.id || 'base'}:${presetImei?.id || 'none'}`
+      const unitPrice = presetImei?.selling_price || variant?.selling_price || product.selling_price
+      setCart((prev) => {
+        const existing = prev.find((i) => i.key === key)
+        if (existing) {
+          if (existing.quantity >= availQty && !isFeatureEnabled('allow_negative_stock')) {
+            showToast(`Only ${availQty} unit(s) available.`, 'warning')
+            return prev
+          }
+          return prev.map((i) => (i.key === key ? { ...i, quantity: i.quantity + 1 } : i))
+        }
+        return [
+          ...prev,
+          {
+            key,
+            product,
+            variant: variant || null,
+            quantity: 1,
+            unitPrice,
+            discount: 0,
+            taxRate: product.tax_rate > 0 ? product.tax_rate : Number(taxRate || 0),
+            imeiId: presetImei?.id || null,
+            imeiNumber: presetImei?.imei_1 || product.imei_number || '',
+          },
+        ]
+      })
+    },
+    [showToast, taxRate, isFeatureEnabled]
+  )
+
+  const addProductToCart = useCallback(
+    (product: Product) => {
+      const activeVariants = (product.product_variants || []).filter((v) => v.is_active)
+      if (isFeatureEnabled('product_variants') && activeVariants.length > 0) {
+        setVariantPickProduct(product)
+        return
+      }
+      addVariantOrBaseToCart(product, null, null)
+    },
+    [addVariantOrBaseToCart, isFeatureEnabled]
+  )
+
+  useEffect(() => {
+    const addId = searchParams.get('addProduct')
+    if (addId && products.length > 0) {
+      const target = products.find((p) => p.id === addId)
+      if (target) {
+        addProductToCart(target)
+        navigate('/pos', { replace: true })
+      }
+    }
+  }, [searchParams, products, addProductToCart, navigate])
+
+  const filteredProducts = useMemo(() => {
+    const q = debouncedQuery.trim().toLowerCase()
+    if (!q) return products.slice(0, 20)
+    return products
+      .filter((p) =>
+        [p.name, p.brand, p.model, p.sku, p.barcode, p.imei_number, p.serial_number]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q))
+      )
+      .slice(0, 24)
+  }, [products, debouncedQuery])
+
+  const handleBarcodeDetected = (code: string) => {
+    const normalized = code.trim().toLowerCase()
+    const matchedImei = availableImeis.find(
+      (im) => im.imei_1.toLowerCase() === normalized || (im.imei_2 || '').toLowerCase() === normalized || (im.serial_number || '').toLowerCase() === normalized
+    )
+    if (matchedImei) {
+      const prod = products.find((p) => p.id === matchedImei.product_id)
+      if (prod) {
+        addVariantOrBaseToCart(prod, null, matchedImei)
+        showToast(`Added "${prod.name}" (IMEI ${matchedImei.imei_1}) to bill`, 'success')
+        return
+      }
+    }
+    const exactMatch = products.find(
+      (p) =>
+        (p.barcode || '').toLowerCase() === normalized ||
+        p.sku.toLowerCase() === normalized ||
+        (p.imei_number || '').toLowerCase() === normalized
+    )
+    if (exactMatch) {
+      addProductToCart(exactMatch)
+      showToast(`Added "${exactMatch.name}" to bill`, 'success')
+    } else {
+      setQuery(code)
+      showToast(`No exact match for "${code}" — showing search results`, 'info')
+    }
+  }
+
+  const updateCartQty = (cartKey: string, nextQty: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) => {
+          if (item.key !== cartKey) return item
+          if (nextQty <= 0) return null
+          const maxQty = item.variant ? item.variant.quantity : item.product.quantity
+          if (nextQty > maxQty && !isFeatureEnabled('allow_negative_stock')) {
+            showToast(`Max available stock is ${maxQty}`, 'warning')
+            return { ...item, quantity: maxQty }
+          }
+          return { ...item, quantity: nextQty }
+        })
+        .filter(Boolean) as CartItem[]
+    )
+  }
+
+  const handleSelectCustomer = (custId: string) => {
+    setSelectedCustomerId(custId)
+    const found = customers.find((c) => c.id === custId)
+    if (found) {
+      setCustomerName(found.name)
+      setCustomerPhone(found.phone)
+    } else {
+      setCustomerName('')
+      setCustomerPhone('')
+    }
+  }
+
+  const totals = useMemo(() => {
+    return calculateCartTotals(
+      cart.map((c) => ({
+        quantity: c.quantity,
+        unitPrice: c.unitPrice,
+        unitCost: c.variant?.purchase_price ?? c.product.purchase_price ?? 0,
+        discount: c.discount,
+        taxRate: c.taxRate,
+      })),
+      Number(invoiceDiscount || 0),
+      Number(taxRate || 0)
+    )
+  }, [cart, invoiceDiscount, taxRate])
+
+  const splitPaymentsList = useMemo(() => {
+    if (!isSplitPayment) return []
+    const list: Array<{ method: PaymentMethod; amount: number }> = []
+    if (Number(splitCash || 0) > 0) list.push({ method: 'cash', amount: Number(splitCash) })
+    if (Number(splitUpi || 0) > 0) list.push({ method: 'upi', amount: Number(splitUpi) })
+    if (Number(splitCard || 0) > 0) list.push({ method: 'card', amount: Number(splitCard) })
+    return list
+  }, [isSplitPayment, splitCash, splitUpi, splitCard])
+
+  const splitTotalPaid = splitPaymentsList.reduce((s, p) => s + p.amount, 0)
+  const effectivePaid = isSplitPayment
+    ? Math.min(splitTotalPaid, totals.totalAmount)
+    : isPartialPayment
+      ? Math.min(Math.max(Number(paidAmount || 0), 0), totals.totalAmount)
+      : totals.totalAmount
+  const balanceDue = Math.max(totals.totalAmount - effectivePaid, 0)
+
+  const resetCartState = () => {
+    setIdempotencyKey(generateIdempotencyKey())
+    setCart([])
+    setInvoiceDiscount('0')
+    setIsPartialPayment(false)
+    setPaidAmount('')
+    setIsSplitPayment(false)
+    setSplitCash('0')
+    setSplitUpi('0')
+    setSplitCard('0')
+    setSelectedCustomerId('')
+    setCustomerName('')
+    setCustomerPhone('')
+    setNotes('')
+    clearSavedCart()
+  }
+
+  const handleQuickAddCustomer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!quickCustName.trim()) return
+    setSavingCust(true)
+    try {
+      const { customer } = await apiPost<{ customer: Customer }>('/api/customers', {
+        name: quickCustName.trim(),
+        phone: quickCustPhone.trim(),
+      })
+      setCustomers((prev) => [...prev, customer].sort((a, b) => a.name.localeCompare(b.name)))
+      setSelectedCustomerId(customer.id)
+      setCustomerName(customer.name)
+      setCustomerPhone(customer.phone)
+      setQuickCustOpen(false)
+      setQuickCustName('')
+      setQuickCustPhone('')
+      showToast(`Customer "${customer.name}" added`, 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create customer', 'error')
+    } finally {
+      setSavingCust(false)
+    }
+  }
+
+  const handleCompleteSale = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (cart.length === 0) return
+
+    const payload = {
+      customer_id: selectedCustomerId || null,
+      customer_name: customerName.trim(),
+      customer_phone: customerPhone.trim(),
+      items: cart.map((c) => ({
+        product_id: c.product.id,
+        variant_id: c.variant?.id || null,
+        imei_id: c.imeiId || null,
+        quantity: c.quantity,
+        unit_price: c.unitPrice,
+        discount: c.discount,
+        tax_rate: c.taxRate,
+        imei_number: c.imeiNumber,
+      })),
+      discount: Number(invoiceDiscount || 0),
+      tax_rate: Number(taxRate || 0),
+      payment_method: isSplitPayment && splitPaymentsList[0] ? splitPaymentsList[0].method : paymentMethod,
+      paid_amount: effectivePaid,
+      split_payments: splitPaymentsList,
+      notes: notes.trim(),
+      idempotency_key: idempotencyKey,
+    }
+
+    if (!isOnline) {
+      enqueueOfflineBill({
+        idempotency_key: idempotencyKey,
+        created_at: new Date().toISOString(),
+        customer_name: customerName.trim() || 'Walk-in',
+        customer_phone: customerPhone.trim(),
+        total_amount: totals.totalAmount,
+        item_count: cart.reduce((s, i) => s + i.quantity, 0),
+        payload,
+      })
+      refreshQueueState()
+      resetCartState()
+      showToast(
+        'Offline: Bill queued locally (not saved to Supabase yet). It will sync automatically once online.',
+        'warning'
+      )
+      return
+    }
+
+    setSubmitting(true)
+    try {
+      const result = await apiPost<{ sale?: { id: string; invoice_number: string } }>('/api/sales', payload)
+      showToast(`Bill ${result.sale?.invoice_number || ''} saved & stock updated!`, 'success')
+      resetCartState()
+      triggerSyncRefresh()
+      if (result.sale?.id) {
+        navigate(`/sales/invoice/${result.sale.id}`)
+      } else {
+        navigate('/sales/history')
+      }
+    } catch (err) {
+      if (err instanceof OfflineError) {
+        enqueueOfflineBill({
+          idempotency_key: idempotencyKey,
+          created_at: new Date().toISOString(),
+          customer_name: customerName.trim() || 'Walk-in',
+          customer_phone: customerPhone.trim(),
+          total_amount: totals.totalAmount,
+          item_count: cart.reduce((s, i) => s + i.quantity, 0),
+          payload,
+        })
+        refreshQueueState()
+        resetCartState()
+        showToast(
+          'Connection lost: Bill safely queued offline and will sync automatically without duplicates when reconnected.',
+          'warning'
+        )
+      } else {
+        showToast(err instanceof Error ? err.message : 'Failed to complete sale', 'error')
+        await loadData()
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3.5 sm:space-y-5">
+      <PageHeader
+        title="New Bill / POS"
+        subtitle="Fast retail checkout • Cart auto-saved across refreshes"
+        breadcrumbs={[{ label: 'New Bill / POS' }]}
+        actions={
+          <PixelButton size="sm" variant="tonal" onClick={() => setScannerOpen(true)}>
+            <ScanBarcode className="h-4 w-4" />
+            Scan Barcode / IMEI
+          </PixelButton>
+        }
+      />
+
+      {queuedBills.length > 0 && (
+        <PixelCard className="border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="flex items-center gap-2 font-medium">
+            <CloudOff className="h-4 w-4" />
+            <span>{queuedBills.length} bill(s) waiting in offline sync queue</span>
+          </div>
+        </PixelCard>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="space-y-3 lg:col-span-7">
+          <PixelCard className="p-3 sm:p-4">
+            <PixelInput
+              ref={searchInputRef}
+              placeholder="Search phone, accessory, IMEI, SKU…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              leftIcon={<Search className="h-4 w-4" />}
+              rightElement={
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="rounded-full p-1.5 text-[#1a73e8] hover:bg-blue-50 cursor-pointer"
+                  aria-label="Scan barcode"
+                >
+                  <ScanBarcode className="h-4 w-4" />
+                </button>
+              }
+            />
+          </PixelCard>
+
+          {loadingProducts ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <SkeletonBox key={i} className="h-20" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {filteredProducts.map((p) => {
+                const inCart = cart.find((c) => c.product.id === p.id)?.quantity ?? 0
+                const disabled = p.quantity <= 0 || inCart >= p.quantity
+                return (
+                  <PixelCard
+                    key={p.id}
+                    onClick={() => !disabled && addProductToCart(p)}
+                    className={`flex items-center justify-between gap-2.5 p-3 ${p.quantity <= 0 ? 'opacity-60' : ''}`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{p.name}</p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {p.brand} {p.model ? `• ${p.model}` : ''} {p.storage ? `• ${p.storage}` : ''}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <PixelBadge tone={p.quantity === 0 ? 'red' : p.quantity <= p.min_stock_level ? 'amber' : 'green'}>
+                          Stock: {p.quantity}
+                        </PixelBadge>
+                        {p.warranty_months > 0 && <PixelBadge tone="blue">{p.warranty_months}m Wty</PixelBadge>}
+                        {inCart > 0 && <PixelBadge tone="blue">In Cart: {inCart}</PixelBadge>}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">{formatINR(p.selling_price)}</p>
+                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#e8f0fe] px-2 py-0.5 text-[11px] font-medium text-[#174ea6] dark:bg-blue-950 dark:text-blue-300">
+                        <Plus className="h-3 w-3" /> Add
+                      </span>
+                    </div>
+                  </PixelCard>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-5">
+          <form onSubmit={handleCompleteSale}>
+            <PixelCard className="sticky top-20 space-y-3 p-3.5 sm:p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ShoppingCart className="h-4.5 w-4.5 text-[#1a73e8]" />
+                  <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                    Bill Cart ({cart.reduce((s, i) => s + i.quantity, 0)})
+                  </h2>
+                </div>
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetCartState}
+                    className="text-xs font-medium text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {cart.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-500 dark:border-slate-700">
+                  Tap a product or scan a barcode/IMEI to add items.
+                </div>
+              ) : (
+                <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                  {cart.map((item) => {
+                    const itemImeis = availableImeis.filter((im) => im.product_id === item.product.id)
+                    return (
+                      <div
+                        key={item.key}
+                        className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40 space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-xs sm:text-sm font-medium text-slate-900 dark:text-white">
+                              {item.product.name}{' '}
+                              {item.variant && (
+                                <span className="text-[11px] text-[#0b57d0]">
+                                  ({item.variant.variant_name} • {item.variant.quality_level})
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {formatINR(item.unitPrice)} × {item.quantity} {item.taxRate > 0 ? `+ ${item.taxRate}% tax` : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => updateCartQty(item.key, 0)}
+                            className="rounded-full p-1 text-rose-500 hover:bg-rose-50 cursor-pointer"
+                            aria-label="Remove item"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1.5 py-0.5 dark:border-slate-700 dark:bg-slate-900">
+                            <button
+                              type="button"
+                              onClick={() => updateCartQty(item.key, item.quantity - 1)}
+                              className="rounded-full p-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <span className="min-w-5 text-center text-xs font-medium">{item.quantity}</span>
+                            <button
+                              type="button"
+                              onClick={() => updateCartQty(item.key, item.quantity + 1)}
+                              className="rounded-full p-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                          {itemImeis.length > 0 ? (
+                            <select
+                              value={item.imeiId || ''}
+                              onChange={(e) => {
+                                const picked = itemImeis.find((x) => x.id === e.target.value)
+                                setCart((prev) =>
+                                  prev.map((c) =>
+                                    c.key === item.key
+                                      ? { ...c, imeiId: picked?.id || null, imeiNumber: picked?.imei_1 || '' }
+                                      : c
+                                  )
+                                )
+                              }}
+                              className="h-7 w-32 rounded-lg border border-slate-200 bg-white px-2 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              <option value="">Pick IMEI…</option>
+                              {itemImeis.map((im) => (
+                                <option key={im.id} value={im.id}>{im.imei_1}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              placeholder="IMEI / Serial"
+                              value={item.imeiNumber}
+                              onChange={(e) =>
+                                setCart((prev) =>
+                                  prev.map((c) =>
+                                    c.key === item.key ? { ...c, imeiNumber: e.target.value } : c
+                                  )
+                                )
+                              }
+                              className="h-7 w-28 rounded-lg border border-slate-200 bg-white px-2 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                            />
+                          )}
+                          <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                            {formatINR(item.unitPrice * item.quantity)}
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              <div className="space-y-2.5 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <PixelSelect label="Customer" value={selectedCustomerId} onChange={(e) => handleSelectCustomer(e.target.value)}>
+                      <option value="">Walk-in / Quick Cash Sale</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.phone ? `(${c.phone})` : ''}
+                        </option>
+                      ))}
+                    </PixelSelect>
+                  </div>
+                  <PixelButton type="button" size="sm" variant="tonal" onClick={() => setQuickCustOpen(true)}>
+                    <Plus className="h-4 w-4" />
+                  </PixelButton>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <PixelInput
+                    placeholder="Customer Name"
+                    value={customerName}
+                    onChange={(e) => {
+                      setSelectedCustomerId('')
+                      setCustomerName(e.target.value)
+                    }}
+                    leftIcon={<User className="h-3.5 w-3.5" />}
+                  />
+                  <PixelInput
+                    placeholder="Phone Number"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <PixelInput
+                  label="Discount (₹)"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={invoiceDiscount}
+                  onChange={(e) => setInvoiceDiscount(e.target.value)}
+                />
+                <PixelInput
+                  label="Tax %"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={taxRate}
+                  onChange={(e) => {
+                    const nextRate = e.target.value
+                    setTaxRate(nextRate)
+                    setCart((prev) =>
+                      prev.map((item) =>
+                        item.product.tax_rate > 0
+                          ? item
+                          : { ...item, taxRate: Math.max(Number(nextRate || 0), 0) }
+                      )
+                    )
+                  }}
+                />
+                <div className="col-span-2 sm:col-span-1">
+                  <PixelSelect
+                    label="Method"
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="card">Card</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="other">Other</option>
+                  </PixelSelect>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-slate-100 p-2.5 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {isFeatureEnabled('customer_due') && (
+                    <label className="flex items-center gap-1.5 text-[11px] font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isPartialPayment}
+                        onChange={(e) => {
+                          setIsPartialPayment(e.target.checked)
+                          if (e.target.checked) {
+                            setIsSplitPayment(false)
+                            setPaidAmount(String(totals.totalAmount))
+                          }
+                        }}
+                        className="h-3.5 w-3.5 accent-[#0b57d0]"
+                      />
+                      <span>Partial / Due</span>
+                    </label>
+                  )}
+                  <label className="flex items-center gap-1.5 text-[11px] font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isSplitPayment}
+                      onChange={(e) => {
+                        setIsSplitPayment(e.target.checked)
+                        if (e.target.checked) {
+                          setIsPartialPayment(false)
+                          setSplitCash(String(totals.totalAmount))
+                          setSplitUpi('0')
+                          setSplitCard('0')
+                        }
+                      }}
+                      className="h-3.5 w-3.5 accent-[#0b57d0]"
+                    />
+                    <span>Split Payment</span>
+                  </label>
+                </div>
+                {isSplitPayment && (
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <PixelInput label="Cash (₹)" type="number" min="0" step="0.01" value={splitCash} onChange={(e) => setSplitCash(e.target.value)} />
+                    <PixelInput label="UPI (₹)" type="number" min="0" step="0.01" value={splitUpi} onChange={(e) => setSplitUpi(e.target.value)} />
+                    <PixelInput label="Card (₹)" type="number" min="0" step="0.01" value={splitCard} onChange={(e) => setSplitCard(e.target.value)} />
+                  </div>
+                )}
+                {isPartialPayment && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <PixelInput
+                      label="Paid Now (₹)"
+                      type="number"
+                      min="0"
+                      max={totals.totalAmount}
+                      step="0.01"
+                      value={paidAmount}
+                      onChange={(e) => setPaidAmount(e.target.value)}
+                    />
+                    <div className="flex flex-col justify-end pb-1.5 text-right">
+                      <span className="text-[11px] text-slate-500">Balance Due</span>
+                      <span className="text-sm font-semibold text-rose-600">{formatINR(balanceDue)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <PixelInput placeholder="Bill note / warranty remark…" value={notes} onChange={(e) => setNotes(e.target.value)} />
+
+              <div className="space-y-1.5 rounded-xl bg-[var(--pixel-surface-tonal)] p-3 text-xs sm:text-sm">
+                <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                  <span>Subtotal</span>
+                  <span>{formatINR(totals.subtotal)}</span>
+                </div>
+                {totals.discount > 0 && (
+                  <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                    <span>Discount</span>
+                    <span>- {formatINR(totals.discount)}</span>
+                  </div>
+                )}
+                {totals.taxAmount > 0 && (
+                  <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                    <span>Tax</span>
+                    <span>+ {formatINR(totals.taxAmount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-slate-200/70 pt-2 text-sm sm:text-base font-semibold text-slate-900 dark:border-slate-700 dark:text-white">
+                  <span>Grand Total</span>
+                  <span>{formatINR(totals.totalAmount)}</span>
+                </div>
+              </div>
+
+              <PixelButton
+                type="submit"
+                size="md"
+                className="w-full"
+                loading={submitting}
+                disabled={cart.length === 0}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {isOnline ? 'Complete Bill & Generate Invoice' : 'Queue Bill Offline (Sync Later)'}
+              </PixelButton>
+            </PixelCard>
+          </form>
+        </div>
+      </div>
+
+      <BarcodeScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={handleBarcodeDetected}
+        title="Scan Barcode or IMEI for Bill"
+      />
+
+      <PixelModal
+        open={Boolean(variantPickProduct)}
+        onClose={() => setVariantPickProduct(null)}
+        title={`Select Variant: ${variantPickProduct?.name || ''}`}
+        subtitle="Choose exact quality/variant being sold"
+      >
+        <div className="space-y-2.5">
+          {(variantPickProduct?.product_variants || [])
+            .filter((v) => v.is_active)
+            .map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => {
+                  if (variantPickProduct) addVariantOrBaseToCart(variantPickProduct, v, null)
+                  setVariantPickProduct(null)
+                }}
+                className="flex w-full items-center justify-between rounded-2xl border border-[var(--pixel-border)] p-3.5 text-left hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+              >
+                <div>
+                  <p className="text-sm font-extrabold">{v.variant_name}</p>
+                  <p className="text-xs text-[var(--pixel-text-muted)] capitalize">
+                    Quality: {v.quality_level} • SKU: {v.sku}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-extrabold">{formatINR(v.selling_price)}</p>
+                  <PixelBadge tone={v.quantity > 0 ? 'green' : 'red'}>{v.quantity} left</PixelBadge>
+                </div>
+              </button>
+            ))}
+        </div>
+      </PixelModal>
+
+      <PixelModal open={quickCustOpen} onClose={() => setQuickCustOpen(false)} title="Quick Add Customer">
+        <form onSubmit={handleQuickAddCustomer} className="space-y-4">
+          <PixelInput label="Customer Name *" value={quickCustName} onChange={(e) => setQuickCustName(e.target.value)} required />
+          <PixelInput label="Phone Number" value={quickCustPhone} onChange={(e) => setQuickCustPhone(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <PixelButton type="button" variant="secondary" onClick={() => setQuickCustOpen(false)}>Cancel</PixelButton>
+            <PixelButton type="submit" loading={savingCust}>Save &amp; Select</PixelButton>
+          </div>
+        </form>
+      </PixelModal>
+    </div>
+  )
+}

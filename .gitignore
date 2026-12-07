@@ -1,0 +1,70 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build & TypeScript cache
+dist/
+dist-ssr/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment & secret files (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.local
+*.pem
+*.key
+
+
+# Supabase local CLI cache (keep supabase/migrations/ tracked)
+.supabase/
+supabase/.temp/
+supabase/.branches/
+
+# Cloudflare Pages / Wrangler / Vercel local cache
+.wrangler/
+.vercel/
+
+# Testing & coverage
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+
+# Linter & tool caches
+.eslintcache
+.cache/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Exported shop backups (prevent accidental commits of business data)
+backups/
+galaxy-mobiles-full-backup-*.json
+galaxy-mobiles-*.csv
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+*.swo
+*~
