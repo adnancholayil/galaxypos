@@ -110,6 +110,14 @@ vi.mock('../lib/api', () => ({
   apiDownload: vi.fn(),
   getActiveUserName: vi.fn(() => ''),
   setActiveUserName: vi.fn(),
+  setForbiddenHandler: vi.fn(),
+  HttpError: class HttpError extends Error {
+    status: number
+    constructor(status: number, message: string) {
+      super(message)
+      this.status = status
+    }
+  },
 }))
 
 const mockSignIn = vi.fn(async () => {})
@@ -144,6 +152,7 @@ vi.mock('../context/ShopContext', async (importOriginal) => {
       },
       settings: [],
       health: { ok: true, configured: true },
+      accessError: null,
       notifications: [],
       unreadCount: 0,
       loading: false,

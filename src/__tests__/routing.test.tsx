@@ -68,6 +68,14 @@ vi.mock('../lib/api', () => ({
   apiDelete: vi.fn(),
   getActiveUserName: vi.fn(() => 'Adnan'),
   setActiveUserName: vi.fn(),
+  setForbiddenHandler: vi.fn(),
+  HttpError: class HttpError extends Error {
+    status: number
+    constructor(status: number, message: string) {
+      super(message)
+      this.status = status
+    }
+  },
 }))
 
 function wrap(ui: React.ReactElement, initialEntries = ['/']) {

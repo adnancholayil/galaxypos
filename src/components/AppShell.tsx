@@ -54,6 +54,7 @@ export function AppShell() {
   const {
     shop,
     health,
+    accessError,
     isFeatureEnabled,
     isOnline,
     queuedBills,
@@ -339,12 +340,12 @@ export function AppShell() {
         <div className={`border-t border-[var(--pixel-border)] space-y-2 ${sidebarCollapsed ? 'p-2.5' : 'p-3.5'}`}>
           {sidebarCollapsed ? (
             <div
-              title={!isOnline ? 'Offline Mode' : health.ok ? 'Cloud Connected' : 'Setup Needed'}
+              title={!isOnline ? 'Offline Mode' : accessError ? 'Access Denied (403)' : health.ok ? 'Cloud Connected' : 'Setup Needed'}
               className="flex h-9 w-full items-center justify-center rounded-xl bg-[var(--pixel-surface-container)]"
             >
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
-                  !isOnline ? 'bg-[#b3261e]' : health.ok ? 'bg-emerald-600' : 'bg-amber-500'
+                  !isOnline || accessError ? 'bg-[#b3261e]' : health.ok ? 'bg-emerald-600' : 'bg-amber-500'
                 }`}
               />
             </div>
@@ -353,10 +354,18 @@ export function AppShell() {
               <div className="flex items-center gap-2">
                 <span
                   className={`h-2.5 w-2.5 rounded-full ${
-                    !isOnline ? 'bg-[#b3261e]' : health.ok ? 'bg-emerald-600' : 'bg-amber-500'
+                    !isOnline || accessError ? 'bg-[#b3261e]' : health.ok ? 'bg-emerald-600' : 'bg-amber-500'
                   }`}
                 />
-                <span>{!isOnline ? 'Offline Mode' : health.ok ? 'Cloud Connected' : 'Setup Needed'}</span>
+                <span>
+                  {!isOnline
+                    ? 'Offline Mode'
+                    : accessError
+                      ? 'Access Denied (403)'
+                      : health.ok
+                        ? 'Cloud Connected'
+                        : 'Setup Needed'}
+                </span>
               </div>
               <span className="text-[11px] text-[var(--pixel-text-muted)]">IST • INR</span>
             </div>
@@ -746,6 +755,19 @@ export function AppShell() {
             <span>
               Offline Mode — Viewing cached data. New POS bills queue safely.
             </span>
+          </div>
+        )}
+
+        {accessError && (
+          <div className="no-print flex flex-wrap shrink-0 items-center justify-between gap-2 bg-[#b3261e] px-4 py-2 text-xs font-medium text-white">
+            <span className="min-w-0 flex-1">{accessError}</span>
+            <button
+              type="button"
+              onClick={signOut}
+              className="shrink-0 rounded-full bg-white/20 px-3 py-1 text-[11px] font-semibold hover:bg-white/30 cursor-pointer"
+            >
+              Sign Out &amp; Switch Account
+            </button>
           </div>
         )}
 

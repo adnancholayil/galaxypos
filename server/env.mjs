@@ -34,12 +34,18 @@ export function getServerConfig() {
   const rawUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || ''
   const supabaseUrl = rawUrl.trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '')
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
-  const ownerEmail = (process.env.OWNER_EMAIL || '').trim().toLowerCase()
+  const ownerEmailRaw = (process.env.OWNER_EMAIL || '').trim().toLowerCase()
+  const ownerEmails = ownerEmailRaw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const ownerEmail = ownerEmails[0] || ''
   const port = Number(process.env.API_PORT || 3001)
   return {
     supabaseUrl,
     serviceRoleKey,
     ownerEmail,
+    ownerEmails,
     port,
     isConfigured: Boolean(
       supabaseUrl &&

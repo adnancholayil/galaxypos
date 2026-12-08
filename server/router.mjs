@@ -163,8 +163,16 @@ export async function handleApiRequest(req, res) {
       return sendJson(res, 401, { error: 'Session expired or invalid. Please sign in again.' })
     }
 
-    if (cfg.ownerEmail && (userData.user.email || '').toLowerCase() !== cfg.ownerEmail) {
-      return sendJson(res, 403, { error: 'Access restricted to the Galaxy Mobiles owner account.' })
+    const allowedEmails = Array.isArray(cfg.ownerEmails)
+      ? cfg.ownerEmails
+      : cfg.ownerEmail
+        ? [cfg.ownerEmail]
+        : []
+    const signedEmail = (userData.user.email || '').trim().toLowerCase()
+    if (allowedEmails.length > 0 && !allowedEmails.includes(signedEmail)) {
+      return sendJson(res, 403, {
+        error: `Access restricted for "${userData.user.email || 'unknown'}": update OWNER_EMAIL in Vercel Environment Variables to match your signed-in account, or sign in with the configured owner email.`,
+      })
     }
 
     const shopId = await getSingleShopId()
@@ -515,7 +523,12 @@ export async function handleApiRequest(req, res) {
           })
           .select()
           .single()
-        if (error) throw error
+        if (error) {
+          if (error.code === '23505') {
+            return sendJson(res, 409, { error: 'A product with this SKU or barcode already exists.' })
+          }
+          throw error
+        }
 
         if (b.default_location_id && qty > 0) {
           try {
@@ -652,8 +665,14 @@ export async function handleApiRequest(req, res) {
           .eq('id', prodId)
           .eq('shop_id', shopId)
           .select()
-          .single()
-        if (error) throw error
+          .maybeSingle()
+        if (error) {
+          if (error.code === '23505') {
+            return sendJson(res, 409, { error: 'Another product already uses this SKU or barcode.' })
+          }
+          throw error
+        }
+        if (!data) return sendJson(res, 404, { error: 'Product not found' })
         return sendJson(res, 200, { product: data })
       }
       if (method === 'DELETE') {
@@ -1224,11 +1243,13 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const custName = String(b.name || '').trim()
+        if (!custName) return sendJson(res, 400, { error: 'Customer name is required.' })
         const { data, error } = await db
           .from('customers')
           .insert({
             shop_id: shopId,
-            name: String(b.name || '').trim(),
+            name: custName,
             phone: String(b.phone || '').trim(),
             email: String(b.email || '').trim(),
             address: String(b.address || '').trim(),
@@ -1246,6 +1267,9 @@ export async function handleApiRequest(req, res) {
       const custId = custMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
+        if (b.name !== undefined && !String(b.name).trim()) {
+          return sendJson(res, 400, { error: 'Customer name is required.' })
+        }
         const { data, error } = await db
           .from('customers')
           .update({
@@ -1258,8 +1282,9 @@ export async function handleApiRequest(req, res) {
           .eq('id', custId)
           .eq('shop_id', shopId)
           .select()
-          .single()
+          .maybeSingle()
         if (error) throw error
+        if (!data) return sendJson(res, 404, { error: 'Customer not found' })
         return sendJson(res, 200, { customer: data })
       }
       if (method === 'DELETE') {
@@ -1283,11 +1308,13 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const supName = String(b.name || '').trim()
+        if (!supName) return sendJson(res, 400, { error: 'Supplier name is required.' })
         const { data, error } = await db
           .from('suppliers')
           .insert({
             shop_id: shopId,
-            name: String(b.name || '').trim(),
+            name: supName,
             company_name: String(b.company_name || '').trim(),
             gstin: String(b.gstin || '').trim(),
             contact_number: String(b.contact_number || '').trim(),
@@ -1342,7 +1369,12 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'DELETE') {
         const { error } = await db.from('suppliers').delete().eq('id', supId).eq('shop_id', shopId)
-        if (error) throw error
+        if (error) {
+          if (error.code === '23503') {
+            return sendJson(res, 409, { error: 'Cannot delete supplier linked to existing products or purchases.' })
+          }
+          throw error
+        }
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -1358,11 +1390,13 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const svcName = String(b.name || '').trim()
+        if (!svcName) return sendJson(res, 400, { error: 'Service name is required.' })
         const { data, error } = await db
           .from('services')
           .insert({
             shop_id: shopId,
-            name: String(b.name || '').trim(),
+            name: svcName,
             category: String(b.category || 'General Repair').trim(),
             service_type: String(b.service_type || 'repair').trim(),
             quality_variant: String(b.quality_variant || 'Standard').trim(),
@@ -1387,6 +1421,9 @@ export async function handleApiRequest(req, res) {
       const svcId = svcCatMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
+        if (b.name !== undefined && !String(b.name).trim()) {
+          return sendJson(res, 400, { error: 'Service name is required.' })
+        }
         const { data, error } = await db
           .from('services')
           .update({
@@ -1406,8 +1443,9 @@ export async function handleApiRequest(req, res) {
           .eq('id', svcId)
           .eq('shop_id', shopId)
           .select()
-          .single()
+          .maybeSingle()
         if (error) throw error
+        if (!data) return sendJson(res, 404, { error: 'Service item not found' })
         return sendJson(res, 200, { service: data })
       }
       if (method === 'DELETE') {
@@ -1554,23 +1592,30 @@ export async function handleApiRequest(req, res) {
           .eq('id', jobId)
           .eq('shop_id', shopId)
           .select()
-          .single()
+          .maybeSingle()
         if (error) throw error
+        if (!data) return sendJson(res, 404, { error: 'Repair job not found' })
 
         const prevPaid = roundMoney(prevJob.paid_amount ?? 0)
         const nextPaid = roundMoney(data.paid_amount ?? 0)
         const deltaPaid = roundMoney(nextPaid - prevPaid)
         if (deltaPaid > 0) {
-          await db.from('payments').insert({
-            shop_id: shopId,
-            reference_type: 'service',
-            reference_id: data.id,
-            amount: deltaPaid,
-            payment_method: data.payment_method || 'cash',
-            payment_status: data.payment_status || 'paid',
-            direction: 'in',
-            notes: `Service ${data.job_number}: ${data.service_name} (${data.mobile_model})`,
-          })
+          const actorName = resolveActorName(req, userData.user, b.created_by_name)
+          await insertSingleWithCreatorFallback(
+            db,
+            'payments',
+            {
+              shop_id: shopId,
+              reference_type: 'service',
+              reference_id: data.id,
+              amount: deltaPaid,
+              payment_method: data.payment_method || 'cash',
+              payment_status: data.payment_status || 'paid',
+              direction: 'in',
+              notes: `Service ${data.job_number}: ${data.service_name} (${data.mobile_model})`,
+            },
+            actorName
+          ).catch(() => {})
         }
 
         if ((data.status === 'completed' || data.status === 'delivered') && !data.parts_deducted) {
@@ -1611,6 +1656,8 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const title = String(b.title || '').trim()
+        if (!title) return sendJson(res, 400, { error: 'Expense title is required.' })
         const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const amt = roundMoney(b.amount)
         const { data, error } = await insertSingleWithCreatorFallback(
@@ -1619,7 +1666,7 @@ export async function handleApiRequest(req, res) {
           {
             shop_id: shopId,
             category: String(b.category || 'General').trim(),
-            title: String(b.title || '').trim(),
+            title,
             amount: amt,
             payment_method: b.payment_method || 'cash',
             expense_date: b.expense_date || new Date().toISOString(),
@@ -1637,6 +1684,9 @@ export async function handleApiRequest(req, res) {
       const expId = expenseMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
+        if (b.title !== undefined && !String(b.title).trim()) {
+          return sendJson(res, 400, { error: 'Expense title is required.' })
+        }
         const { data, error } = await db
           .from('expenses')
           .update({
@@ -1650,8 +1700,9 @@ export async function handleApiRequest(req, res) {
           .eq('id', expId)
           .eq('shop_id', shopId)
           .select()
-          .single()
+          .maybeSingle()
         if (error) throw error
+        if (!data) return sendJson(res, 404, { error: 'Expense not found' })
         return sendJson(res, 200, { expense: data })
       }
       if (method === 'DELETE') {

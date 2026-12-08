@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { apiGet, apiGetWithCache, apiPatch, apiPost, HttpError, setForbiddenHandler } from '../lib/api'
 import { useAuth } from './AuthContext'
 import { useToast } from './ToastContext'
 import { useOnlineStatus } from '../lib/hooks'
@@ -75,6 +75,7 @@ interface ShopContextValue {
   shop: Shop | null
   settings: AppSetting[]
   health: HealthStatus
+  accessError: string | null
   notifications: AppNotification[]
   unreadCount: number
   loading: boolean
@@ -107,6 +108,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [shop, setShop] = useState<Shop | null>(null)
   const [settings, setSettings] = useState<AppSetting[]>([])
   const [health, setHealth] = useState<HealthStatus>({ ok: true, configured: true })
+  const [accessError, setAccessError] = useState<string | null>(null)
   const [notifications, setNotifications] = useState<AppNotification[]>([])
   const [queuedBills, setQueuedBills] = useState<QueuedOfflineBill[]>(() => getQueuedOfflineBills())
   const [syncingOffline, setSyncingOffline] = useState(false)
@@ -132,6 +134,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const refreshShop = useCallback(async () => {
     if (!session) {
+      setAccessError(null)
       setLoading(false)
       return
     }
@@ -148,11 +151,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         'shop',
         '/api/shop'
       )
+      setAccessError(null)
       setShop(data.shop)
       setSettings(data.settings || [])
       await refreshNotifications()
     } catch (err) {
-      if (isOnline) {
+      if (err instanceof HttpError && err.status === 403) {
+        setAccessError(err.message)
+        setHealth({ ok: false, configured: true, message: err.message })
+      } else if (isOnline) {
         setHealth({
           ok: false,
           configured: false,
@@ -163,6 +170,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setLoading(false)
     }
   }, [session, isOnline, refreshNotifications])
+
+  useEffect(() => {
+    setForbiddenHandler((msg) => {
+      setAccessError(msg)
+      setHealth({ ok: false, configured: true, message: msg })
+    })
+  }, [])
 
   useEffect(() => {
     refreshShop()
@@ -261,6 +275,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         shop,
         settings,
         health,
+        accessError,
         notifications,
         unreadCount,
         loading,

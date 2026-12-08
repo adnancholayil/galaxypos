@@ -56,6 +56,8 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
     }
     if (method === 'POST') {
       const b = await readJsonBody()
+      const variantName = String(b.variant_name || '').trim()
+      if (!variantName) return sendJson(res, 400, { error: 'Variant name is required.' })
       const qty = Math.max(Math.floor(Number(b.quantity || 0)), 0)
       const sku =
         String(b.sku || '').trim() ||
@@ -65,7 +67,7 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
         .insert({
           shop_id: shopId,
           product_id: productId,
-          variant_name: String(b.variant_name || '').trim(),
+          variant_name: variantName,
           quality_level: ['basic', 'standard', 'premium'].includes(b.quality_level)
             ? b.quality_level
             : 'standard',
@@ -121,8 +123,9 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
         .eq('id', varId)
         .eq('shop_id', shopId)
         .select()
-        .single()
+        .maybeSingle()
       if (error) throw error
+      if (!data) return sendJson(res, 404, { error: 'Variant not found' })
       await syncParentProductVariantStock(db, shopId, data.product_id)
       return sendJson(res, 200, { variant: data })
     }
@@ -168,6 +171,7 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
     if (method === 'POST') {
       const b = await readJsonBody()
       const imei1 = String(b.imei_1 || '').trim()
+      if (!b.product_id) return sendJson(res, 400, { error: 'Product is required for IMEI entry' })
       if (!imei1) return sendJson(res, 400, { error: 'Primary IMEI 1 is required' })
 
       const { data: dup } = await db
@@ -224,8 +228,9 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
         .eq('id', imeiId)
         .eq('shop_id', shopId)
         .select()
-        .single()
+        .maybeSingle()
       if (error) throw error
+      if (!data) return sendJson(res, 404, { error: 'IMEI record not found' })
       return sendJson(res, 200, { imei: data })
     }
     if (method === 'DELETE') {
@@ -283,8 +288,9 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
       .eq('id', locId)
       .eq('shop_id', shopId)
       .select()
-      .single()
+      .maybeSingle()
     if (error) throw error
+    if (!data) return sendJson(res, 404, { error: 'Location not found' })
     return sendJson(res, 200, { location: data })
   }
 
@@ -355,13 +361,23 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
 
   if (method === 'POST' && pathname === '/api/stock/transfer') {
     const b = await readJsonBody()
+    const transferQty = Math.floor(Number(b.quantity || 0))
+    if (!b.product_id || !b.from_location_id || !b.to_location_id) {
+      return sendJson(res, 400, { error: 'Product, source location, and destination location are required.' })
+    }
+    if (b.from_location_id === b.to_location_id) {
+      return sendJson(res, 400, { error: 'Source and destination locations must be different.' })
+    }
+    if (transferQty <= 0) {
+      return sendJson(res, 400, { error: 'Transfer quantity must be positive.' })
+    }
     const { data, error } = await db.rpc('pos_transfer_stock', {
       p_shop_id: shopId,
       p_product_id: b.product_id,
       p_variant_id: b.variant_id || null,
       p_from_location_id: b.from_location_id,
       p_to_location_id: b.to_location_id,
-      p_quantity: Math.floor(Number(b.quantity || 0)),
+      p_quantity: transferQty,
       p_reason: String(b.reason || '').trim(),
     })
     if (error) throw error

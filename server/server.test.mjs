@@ -3,6 +3,7 @@ import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import { handleApiRequest } from './router.mjs'
+import { getServerConfig } from './env.mjs'
 import vercelHandler, { normalizeVercelRequestUrl } from '../api/[...path].mjs'
 import { parseCsvText, parseXlsxBuffer, rowsToCsvText, rowsToXlsxBuffer } from './lib/xlsx.mjs'
 
@@ -310,6 +311,13 @@ describe('Server Data Access Layer & Security Checks', () => {
     expect(migration0008).toMatch(/information_schema\.tables/)
     expect(migration0008).toMatch(/shop_orders/)
     expect(migration0008).toMatch(/sales/)
+
+    const prevOwner = process.env.OWNER_EMAIL
+    process.env.OWNER_EMAIL = 'admin@galaxy.com, owner@galaxymobiles.in'
+    const cfg = getServerConfig()
+    expect(cfg.ownerEmails).toEqual(['admin@galaxy.com', 'owner@galaxymobiles.in'])
+    if (prevOwner !== undefined) process.env.OWNER_EMAIL = prevOwner
+    else delete process.env.OWNER_EMAIL
 
     if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl
     else delete process.env.SUPABASE_URL
