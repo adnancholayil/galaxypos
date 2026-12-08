@@ -755,19 +755,35 @@ export async function handleApiRequest(req, res) {
           ...(shopFields.invoice_prefix !== undefined ? { invoice_prefix: String(shopFields.invoice_prefix).trim() || 'GM' } : {}),
           ...(shopFields.invoice_footer !== undefined ? { invoice_footer: String(shopFields.invoice_footer).trim() } : {}),
         }
-        const { data: updated, error } = await db
-          .from('shops')
-          .update(allowedShop)
-          .eq('id', shopId)
-          .select()
-          .single()
-        if (error) throw error
+
+        let updated = null
+        if (Object.keys(allowedShop).length > 0) {
+          const { data: shopUpdated, error } = await db
+            .from('shops')
+            .update(allowedShop)
+            .eq('id', shopId)
+            .select()
+            .maybeSingle()
+          if (error) throw error
+          if (!shopUpdated) return sendJson(res, 404, { error: 'Shop not found' })
+          updated = shopUpdated
+        } else {
+          const { data: currentShop, error } = await db
+            .from('shops')
+            .select('*')
+            .eq('id', shopId)
+            .maybeSingle()
+          if (error) throw error
+          if (!currentShop) return sendJson(res, 404, { error: 'Shop not found' })
+          updated = currentShop
+        }
 
         if (settingsUpdates && typeof settingsUpdates === 'object') {
           for (const [key, val] of Object.entries(settingsUpdates)) {
-            await db
+            const { error: upsertErr } = await db
               .from('app_settings')
               .upsert({ shop_id: shopId, key, value: val }, { onConflict: 'shop_id,key' })
+            if (upsertErr) throw upsertErr
           }
         }
         return sendJson(res, 200, { shop: updated })
@@ -1524,8 +1540,9 @@ export async function handleApiRequest(req, res) {
         .eq('id', saleId)
         .eq('shop_id', shopId)
         .select()
-        .single()
+        .maybeSingle()
       if (uErr) throw uErr
+      if (!updated) return sendJson(res, 404, { error: 'Sale not found' })
 
       const actorName = resolveActorName(req, userData.user, b.created_by_name)
       const { error: payErr } = await insertSingleWithCreatorFallback(

@@ -125,6 +125,27 @@ export function AppShell() {
   const [expandedCatId, setExpandedCatId] = useState<string | null>(() =>
     findCategoryIdForPath(location.pathname)
   )
+  const mainContentRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const scrollToTop = () => {
+      if (mainContentRef.current) {
+        mainContentRef.current.scrollTop = 0
+      }
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+      }
+      document.documentElement.scrollTop = 0
+      document.body.scrollTop = 0
+    }
+    scrollToTop()
+    const raf = window.requestAnimationFrame(scrollToTop)
+    const t = window.setTimeout(scrollToTop, 60)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(t)
+    }
+  }, [location.pathname, location.search, location.key])
 
   const toggleSidebarCollapsed = (next?: boolean) => {
     setSidebarCollapsed((prev) => {
@@ -812,7 +833,10 @@ export function AppShell() {
         )}
 
         {/* Full-Width Scrollable Viewport Content */}
-        <main className="print-root-reset w-full flex-1 overflow-y-auto px-3 pb-24 pt-3 sm:px-5 lg:px-7 lg:pb-6">
+        <main
+          ref={mainContentRef}
+          className="print-root-reset w-full flex-1 overflow-y-auto px-3 pb-24 pt-3 sm:px-5 lg:px-7 lg:pb-6"
+        >
           <Suspense fallback={<PageSkeleton />}>
             <Outlet />
           </Suspense>
