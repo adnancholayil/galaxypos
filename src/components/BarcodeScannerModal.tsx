@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode'
+import * as ZXingNS from 'html5-qrcode/third_party/zxing-js.umd'
 import { Camera, Flashlight, ImagePlus, Keyboard, RefreshCw, ScanBarcode } from 'lucide-react'
 import { PixelButton, PixelInput, PixelModal } from './ui/PixelComponents'
 
@@ -23,7 +24,21 @@ interface NativeBarcodeDetectorCtor {
   getSupportedFormats?: () => Promise<string[]>
 }
 
-const SUPPORTED_BARCODE_FORMATS = [
+interface ZXingRuntime {
+  BarcodeFormat: Record<string, number>
+  DecodeHintType: Record<string, number>
+  HTMLCanvasElementLuminanceSource: new (canvas: HTMLCanvasElement) => unknown
+  HybridBinarizer: new (source: unknown) => unknown
+  BinaryBitmap: new (binarizer: unknown) => unknown
+  MultiFormatReader: new () => {
+    setHints?: (hints: Map<number, unknown>) => void
+    decode: (bitmap: unknown, hints?: Map<number, unknown>) => { text?: string }
+  }
+}
+
+const ZXing = ZXingNS as unknown as ZXingRuntime
+
+const FILE_SCANNER_FORMATS = [
   Html5QrcodeSupportedFormats.EAN_13,
   Html5QrcodeSupportedFormats.EAN_8,
   Html5QrcodeSupportedFormats.CODE_128,
@@ -52,6 +67,76 @@ const NATIVE_DETECTOR_FORMATS = [
   'data_matrix',
 ]
 
+function createZXingReader() {
+  const formats = [
+    ZXing.BarcodeFormat.EAN_13,
+    ZXing.BarcodeFormat.EAN_8,
+    ZXing.BarcodeFormat.CODE_128,
+    ZXing.BarcodeFormat.CODE_39,
+    ZXing.BarcodeFormat.CODE_93,
+    ZXing.BarcodeFormat.UPC_A,
+    ZXing.BarcodeFormat.UPC_E,
+    ZXing.BarcodeFormat.ITF,
+    ZXing.BarcodeFormat.CODABAR,
+    ZXing.BarcodeFormat.QR_CODE,
+    ZXing.BarcodeFormat.DATA_MATRIX,
+    ZXing.BarcodeFormat.UPC_EAN_EXTENSION,
+  ].filter((f) => typeof f === 'number')
+
+  const hints = new Map<number, unknown>()
+  hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats)
+  hints.set(ZXing.DecodeHintType.TRY_HARDER, true)
+
+  const reader = new ZXing.MultiFormatReader()
+  if (typeof reader.setHints === 'function') {
+    reader.setHints(hints)
+  }
+  return { reader, hints }
+}
+
+function decodeCanvasWithZXing(
+  canvas: HTMLCanvasElement,
+  reader: { decode: (bitmap: unknown, hints?: Map<number, unknown>) => { text?: string } },
+  hints: Map<number, unknown>
+): string | null {
+  try {
+    const luminance = new ZXing.HTMLCanvasElementLuminanceSource(canvas)
+    const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminance))
+    const result = reader.decode(bitmap, hints)
+    const text = result?.text?.trim()
+    return text || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Computes the visible source rectangle inside `video` when rendered with `object-cover`.
+ * Ensures the cropped scan region always matches what the user sees inside the aim guide.
+ */
+function getVisibleVideoCrop(video: HTMLVideoElement) {
+  const vw = video.videoWidth
+  const vh = video.videoHeight
+  const cw = video.clientWidth || vw
+  const ch = video.clientHeight || vh
+  if (!vw || !vh || !cw || !ch) {
+    return { sx: 0, sy: 0, sw: vw, sh: vh }
+  }
+  const videoAspect = vw / vh
+  const boxAspect = cw / ch
+  if (Math.abs(videoAspect - boxAspect) < 0.02) {
+    return { sx: 0, sy: 0, sw: vw, sh: vh }
+  }
+  if (videoAspect > boxAspect) {
+    // Video wider than container -> left/right clipped
+    const visibleW = Math.round(vh * boxAspect)
+    return { sx: Math.round((vw - visibleW) / 2), sy: 0, sw: visibleW, sh: vh }
+  }
+  // Video taller than container (common on mobile portrait) -> top/bottom clipped
+  const visibleH = Math.round(vw / boxAspect)
+  return { sx: 0, sy: Math.round((vh - visibleH) / 2), sw: vw, sh: visibleH }
+}
+
 function formatCameraError(err: unknown): string {
   const raw =
     typeof err === 'string'
@@ -63,27 +148,14 @@ function formatCameraError(err: unknown): string {
           : ''
   const lower = raw.toLowerCase()
   if (lower.includes('permission') || lower.includes('notallowed') || lower.includes('denied')) {
-    return 'Camera permission was blocked. Enable camera access in browser site settings, or type/upload photo below.'
+    return 'Camera permission was blocked. Enable camera access in browser site settings, or scan a photo / type manually below.'
   }
   if (lower.includes('https') || lower.includes('secure')) {
-    return 'Camera requires HTTPS. Open the HTTPS site URL or enter barcode manually below.'
+    return 'Camera requires HTTPS. Open the HTTPS site URL or scan a photo / enter barcode manually below.'
   }
   return raw
-    ? `Camera unavailable (${raw}). You can scan a photo or enter barcode manually below.`
+    ? `Camera unavailable (${raw}). Scan a photo or enter barcode manually below.`
     : 'Camera unavailable. Check camera permission, scan a photo, or enter barcode manually below.'
-}
-
-function applyInlineVideoAttributes(container: HTMLElement | null) {
-  const videoEl = container?.querySelector('video')
-  if (!videoEl) return null
-  videoEl.playsInline = true
-  videoEl.muted = true
-  videoEl.autoplay = true
-  videoEl.setAttribute('playsinline', 'true')
-  videoEl.setAttribute('webkit-playsinline', 'true')
-  videoEl.setAttribute('muted', 'true')
-  videoEl.setAttribute('autoplay', 'true')
-  return videoEl
 }
 
 export function BarcodeScannerModal({
@@ -102,16 +174,14 @@ export function BarcodeScannerModal({
   const [torchEnabled, setTorchEnabled] = useState(false)
   const [scanningFile, setScanningFile] = useState(false)
 
-  const scannerRef = useRef<Html5Qrcode | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
   const currentDeviceIdRef = useRef<string | null>(null)
-  const isRunningRef = useRef(false)
-  const stopPromiseRef = useRef<Promise<void>>(Promise.resolve())
   const detectedRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const onDetectedRef = useRef(onDetected)
   const onCloseRef = useRef(onClose)
 
-  const regionId = 'gm-barcode-scanner-region'
   const fileRegionId = 'gm-barcode-file-scanner-region'
 
   useEffect(() => {
@@ -134,6 +204,11 @@ export function BarcodeScannerModal({
     const clean = rawCode.trim()
     if (!clean || detectedRef.current) return
     detectedRef.current = true
+    try {
+      navigator.vibrate?.(35)
+    } catch {
+      // ignore unsupported vibration API
+    }
     onDetectedRef.current(clean)
     onCloseRef.current()
   }, [])
@@ -142,8 +217,8 @@ export function BarcodeScannerModal({
     if (!open) return
 
     let cancelled = false
-    let observer: MutationObserver | null = null
-    let nativeDetectorTimer: number | null = null
+    let scanTimer: number | null = null
+    let nativeTimer: number | null = null
 
     detectedRef.current = false
     setCameraError(null)
@@ -152,29 +227,29 @@ export function BarcodeScannerModal({
     setTorchSupported(false)
     setTorchEnabled(false)
 
-    const stopScannerSafely = async (inst: Html5Qrcode | null) => {
-      if (!inst) return
-      const runStop = async () => {
-        try {
-          if (isRunningRef.current) {
-            await inst.stop()
+    const stopCurrentStream = () => {
+      const activeStream = streamRef.current
+      streamRef.current = null
+      if (activeStream) {
+        activeStream.getTracks().forEach((track) => {
+          try {
+            track.stop()
+          } catch {
+            // ignore track stop error
           }
-        } catch {
-          // ignore stop errors when camera was not active
-        }
-        try {
-          inst.clear()
-        } catch {
-          // ignore clear errors
-        }
-        isRunningRef.current = false
+        })
       }
-      const next = stopPromiseRef.current.then(runStop, runStop)
-      stopPromiseRef.current = next
-      await next
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause()
+          videoRef.current.srcObject = null
+        } catch {
+          // ignore
+        }
+      }
     }
 
-    const startNativeVideoDetector = async (videoEl: HTMLVideoElement) => {
+    const startNativeDetectorLoop = async (videoEl: HTMLVideoElement) => {
       const DetectorCtor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor })
         .BarcodeDetector
       if (!DetectorCtor) return
@@ -188,11 +263,11 @@ export function BarcodeScannerModal({
         if (formats.length === 0 || cancelled) return
 
         const detector = new DetectorCtor({ formats })
-        let detecting = false
-        nativeDetectorTimer = window.setInterval(async () => {
-          if (cancelled || detectedRef.current || detecting) return
+        let busy = false
+        nativeTimer = window.setInterval(async () => {
+          if (cancelled || detectedRef.current || busy) return
           if (videoEl.readyState < 2 || videoEl.videoWidth === 0 || videoEl.videoHeight === 0) return
-          detecting = true
+          busy = true
           try {
             const found = await detector.detect(videoEl)
             if (!cancelled && !detectedRef.current && Array.isArray(found) && found.length > 0) {
@@ -202,186 +277,214 @@ export function BarcodeScannerModal({
               }
             }
           } catch {
-            // ignore transient frame read errors
+            // ignore frame decode error
           } finally {
-            detecting = false
+            busy = false
           }
-        }, 180)
+        }, 120)
       } catch {
-        // Native BarcodeDetector unavailable or rejected formats; ZXing continues cleanly
+        // Native BarcodeDetector unavailable; ZXing multi-pass runs across all platforms
       }
     }
 
-    const startScanner = async () => {
+    const startZXingLoop = (videoEl: HTMLVideoElement) => {
+      const { reader, hints } = createZXingReader()
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      if (!ctx) return
+
+      let passIndex = 0
+
+      scanTimer = window.setInterval(() => {
+        if (cancelled || detectedRef.current) return
+        if (videoEl.readyState < 2 || videoEl.videoWidth === 0 || videoEl.videoHeight === 0) return
+
+        const { sx, sy, sw, sh } = getVisibleVideoCrop(videoEl)
+        if (!sw || !sh) return
+
+        const pass = passIndex % 4
+        passIndex += 1
+
+        try {
+          if (pass === 0 || pass === 2) {
+            // Pass A: High-res horizontal scan band matching the aim frame (crisp 1D barcode bars)
+            const cropW = Math.max(120, Math.round(sw * 0.88))
+            const cropH = Math.max(80, Math.round(sh * 0.64))
+            const cropX = sx + Math.round((sw - cropW) / 2)
+            const cropY = sy + Math.round((sh - cropH) / 2)
+            const targetW = Math.min(960, Math.max(cropW, 640))
+            const targetH = Math.max(120, Math.round((targetW * cropH) / cropW))
+            canvas.width = targetW
+            canvas.height = targetH
+            ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, targetW, targetH)
+          } else if (pass === 1) {
+            // Pass B: Full visible frame (handles close/wide QR & DataMatrix & off-center barcodes)
+            const scale = Math.min(1, 960 / Math.max(sw, sh))
+            canvas.width = Math.max(240, Math.round(sw * scale))
+            canvas.height = Math.max(180, Math.round(sh * scale))
+            ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
+          } else {
+            // Pass C: 90-degree rotated center crop (handles vertical/sideways 1D barcodes)
+            const cropW = Math.max(120, Math.round(sw * 0.72))
+            const cropH = Math.max(120, Math.round(sh * 0.85))
+            const cropX = sx + Math.round((sw - cropW) / 2)
+            const cropY = sy + Math.round((sh - cropH) / 2)
+            const targetH = Math.min(800, cropH)
+            const targetW = Math.max(160, Math.round((targetH * cropW) / cropH))
+            canvas.width = targetH
+            canvas.height = targetW
+            ctx.save()
+            ctx.translate(canvas.width / 2, canvas.height / 2)
+            ctx.rotate(Math.PI / 2)
+            ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, -targetW / 2, -targetH / 2, targetW, targetH)
+            ctx.restore()
+          }
+
+          const code = decodeCanvasWithZXing(canvas, reader, hints)
+          if (code) {
+            emitDetected(code)
+          }
+        } catch {
+          // ignore transient frame errors
+        }
+      }, 110)
+    }
+
+    const startCamera = async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
           setCameraError('Camera access requires HTTPS or a supported browser. Scan a photo or enter barcode manually below.')
           return
         }
 
-        // Wait if an earlier close cleanup is still stopping camera hardware
-        await stopPromiseRef.current
+        stopCurrentStream()
         if (cancelled) return
 
-        const container = document.getElementById(regionId)
-        if (!container) return
-
-        // Ensure iOS Safari sees playsinline/muted BEFORE Html5Qrcode triggers video.play()
-        observer = new MutationObserver(() => {
-          applyInlineVideoAttributes(container)
-        })
-        observer.observe(container, { childList: true, subtree: true })
-
-        const baseScanConfig = {
-          fps: 12,
-          qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-            const safeMaxW = Math.max(50, viewfinderWidth - 12)
-            const safeMaxH = Math.max(50, viewfinderHeight - 12)
-            const width = Math.min(Math.max(160, Math.floor(viewfinderWidth * 0.88)), safeMaxW)
-            const height = Math.min(
-              Math.max(96, Math.floor(Math.min(viewfinderHeight * 0.62, width * 0.58))),
-              safeMaxH
-            )
-            return { width, height }
-          },
-          disableFlip: false,
-        }
-
-        const onSuccess = (decodedText: string) => {
-          if (cancelled) return
-          emitDetected(decodedText)
-        }
-
-        const attemptStart = async (
-          cameraSource: string | MediaTrackConstraints,
-          videoConstraints?: MediaTrackConstraints
-        ) => {
-          const scanner = new Html5Qrcode(regionId, {
-            formatsToSupport: SUPPORTED_BARCODE_FORMATS,
-            experimentalFeatures: { useBarCodeDetectorIfSupported: false },
-            verbose: false,
-          })
-          scannerRef.current = scanner
-          isRunningRef.current = false
-          try {
-            await scanner.start(
-              cameraSource,
-              videoConstraints ? { ...baseScanConfig, videoConstraints } : baseScanConfig,
-              onSuccess,
-              () => {}
-            )
-            isRunningRef.current = true
-            return scanner
-          } catch (err) {
-            isRunningRef.current = false
-            await stopScannerSafely(scanner)
-            scannerRef.current = null
-            throw err
-          }
-        }
-
-        let activeScanner: Html5Qrcode | null = null
-        let lastErr: unknown = null
-
-        const candidates: Array<{
-          src: string | MediaTrackConstraints
-          constraints?: MediaTrackConstraints
-        }> = selectedDeviceId
+        const constraintCandidates: MediaStreamConstraints[] = selectedDeviceId
           ? [
               {
-                src: selectedDeviceId,
-                constraints: {
+                audio: false,
+                video: {
+                  deviceId: { exact: selectedDeviceId },
+                  width: { ideal: 1920 },
+                  height: { ideal: 1080 },
+                },
+              },
+              {
+                audio: false,
+                video: {
                   deviceId: { exact: selectedDeviceId },
                   width: { ideal: 1280 },
                   height: { ideal: 720 },
                 },
               },
-              { src: selectedDeviceId },
+              { audio: false, video: { deviceId: { exact: selectedDeviceId } } },
             ]
           : [
               {
-                src: { facingMode: 'environment' },
-                constraints: {
+                audio: false,
+                video: {
+                  facingMode: { ideal: 'environment' },
+                  width: { ideal: 1920 },
+                  height: { ideal: 1080 },
+                },
+              },
+              {
+                audio: false,
+                video: {
                   facingMode: { ideal: 'environment' },
                   width: { ideal: 1280 },
                   height: { ideal: 720 },
                 },
               },
-              { src: { facingMode: 'environment' } },
-              {
-                src: { facingMode: 'user' },
-                constraints: {
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
-                },
-              },
+              { audio: false, video: { facingMode: 'environment' } },
+              { audio: false, video: true },
             ]
 
-        for (const c of candidates) {
+        let stream: MediaStream | null = null
+        let lastErr: unknown = null
+
+        for (const constraints of constraintCandidates) {
           if (cancelled) return
           try {
-            activeScanner = await attemptStart(c.src, c.constraints)
+            stream = await navigator.mediaDevices.getUserMedia(constraints)
             break
           } catch (err) {
             lastErr = err
           }
         }
 
-        // Fallback: enumerate cameras (handles older/strict desktop webcams or browser quirks)
-        if (!activeScanner && !cancelled && !selectedDeviceId) {
-          try {
-            const cameras = await Html5Qrcode.getCameras()
-            if (cameras && cameras.length > 0) {
-              const preferred =
-                cameras.find((cam) => /back|rear|environment|main/i.test(cam.label)) ||
-                cameras[cameras.length - 1]
-              try {
-                activeScanner = await attemptStart(preferred.id)
-              } catch (camErr) {
-                lastErr = camErr
-                if (cameras[0] && cameras[0].id !== preferred.id) {
-                  activeScanner = await attemptStart(cameras[0].id)
-                }
-              }
-            }
-          } catch (enumErr) {
-            lastErr = enumErr
-          }
-        }
-
-        if (!activeScanner) {
+        if (!stream) {
           throw lastErr || new Error('Camera device could not start')
         }
 
         if (cancelled) {
-          await stopScannerSafely(activeScanner)
+          stream.getTracks().forEach((t) => t.stop())
           return
         }
 
-        const videoEl = applyInlineVideoAttributes(document.getElementById(regionId))
-        setScanning(true)
-
-        // Start full-HD native BarcodeDetector alongside ZXing where supported (Android/Edge/macOS)
-        if (videoEl) {
-          void startNativeVideoDetector(videoEl)
+        const videoEl = videoRef.current
+        if (!videoEl) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
         }
 
-        // Probe capabilities gently (continuous autofocus + torch) and list cameras for 1-tap switch
-        try {
-          const caps = activeScanner.getRunningTrackCapabilities() as MediaTrackCapabilities & {
-            focusMode?: string[]
-            torch?: boolean
+        streamRef.current = stream
+        videoEl.playsInline = true
+        videoEl.muted = true
+        videoEl.autoplay = true
+        videoEl.setAttribute('playsinline', 'true')
+        videoEl.setAttribute('webkit-playsinline', 'true')
+        videoEl.setAttribute('muted', 'true')
+        videoEl.setAttribute('autoplay', 'true')
+        videoEl.srcObject = stream
+
+        await new Promise<void>((resolve) => {
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            videoEl.removeEventListener('loadedmetadata', finish)
+            videoEl.removeEventListener('playing', finish)
+            resolve()
           }
-          if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-            await activeScanner.applyVideoConstraints({
-              advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
-            })
+          videoEl.addEventListener('loadedmetadata', finish)
+          videoEl.addEventListener('playing', finish)
+          void videoEl.play().then(finish).catch(finish)
+          window.setTimeout(finish, 900)
+        })
+
+        if (cancelled) {
+          stopCurrentStream()
+          return
+        }
+
+        setScanning(true)
+        startZXingLoop(videoEl)
+        void startNativeDetectorLoop(videoEl)
+
+        const videoTrack = stream.getVideoTracks()[0]
+        if (videoTrack) {
+          try {
+            const caps = (videoTrack.getCapabilities?.() || {}) as MediaTrackCapabilities & {
+              focusMode?: string[]
+              torch?: boolean
+            }
+            if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+              await videoTrack.applyConstraints({
+                advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+              })
+            }
+            if (caps.torch) {
+              setTorchSupported(true)
+            }
+            const settings = videoTrack.getSettings?.()
+            if (settings?.deviceId) {
+              currentDeviceIdRef.current = settings.deviceId
+            }
+          } catch {
+            // ignore unsupported track capabilities
           }
-          if (caps.torch) {
-            setTorchSupported(true)
-          }
-        } catch {
-          // ignore unsupported continuous focus / torch probe
         }
 
         try {
@@ -395,10 +498,6 @@ export function BarcodeScannerModal({
                   label: d.label || `Camera ${idx + 1}`,
                 }))
               setVideoDevices(cams)
-              const settings = activeScanner.getRunningTrackSettings()
-              if (settings.deviceId) {
-                currentDeviceIdRef.current = settings.deviceId
-              }
             }
           }
         } catch {
@@ -412,30 +511,27 @@ export function BarcodeScannerModal({
       }
     }
 
-    const timer = window.setTimeout(startScanner, 80)
+    void startCamera()
 
     return () => {
       cancelled = true
-      window.clearTimeout(timer)
-      if (nativeDetectorTimer !== null) {
-        window.clearInterval(nativeDetectorTimer)
+      if (scanTimer !== null) {
+        window.clearInterval(scanTimer)
       }
-      if (observer) {
-        observer.disconnect()
+      if (nativeTimer !== null) {
+        window.clearInterval(nativeTimer)
       }
-      const inst = scannerRef.current
-      scannerRef.current = null
-      void stopScannerSafely(inst)
+      stopCurrentStream()
       setScanning(false)
     }
   }, [open, selectedDeviceId, emitDetected])
 
   const handleToggleTorch = async () => {
-    const inst = scannerRef.current
-    if (!inst || !isRunningRef.current || !torchSupported) return
+    const track = streamRef.current?.getVideoTracks()?.[0]
+    if (!track || !torchSupported) return
     const next = !torchEnabled
     try {
-      await inst.applyVideoConstraints({
+      await track.applyConstraints({
         advanced: [{ torch: next } as MediaTrackConstraintSet],
       })
       setTorchEnabled(next)
@@ -461,7 +557,7 @@ export function BarcodeScannerModal({
     setScanNotice(null)
     try {
       const fileScanner = new Html5Qrcode(fileRegionId, {
-        formatsToSupport: SUPPORTED_BARCODE_FORMATS,
+        formatsToSupport: FILE_SCANNER_FORMATS,
         experimentalFeatures: { useBarCodeDetectorIfSupported: true },
         verbose: false,
       })
@@ -498,9 +594,9 @@ export function BarcodeScannerModal({
       open={open}
       onClose={onClose}
       title={title}
-      subtitle="Scan with camera, photo, or type barcode manually"
+      subtitle="Align barcode inside frame or type manually"
     >
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div id={fileRegionId} className="hidden" aria-hidden="true" />
         <input
           ref={fileInputRef}
@@ -512,13 +608,24 @@ export function BarcodeScannerModal({
         />
 
         {!cameraError && (
-          <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-700">
-            <div
-              id={regionId}
-              className="w-full [&_video]:!block [&_video]:!h-auto [&_video]:!w-full"
+          <div className="relative h-[176px] sm:h-[220px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-700">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              className="h-full w-full object-cover"
             />
-            {!scanning && (
-              <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-300">
+            {scanning ? (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <div className="h-[62%] w-[82%] rounded-xl border-2 border-white/75 shadow-[0_0_0_9999px_rgba(2,6,23,0.38)]">
+                  <div className="h-full w-full flex items-center justify-center">
+                    <div className="h-[1.5px] w-[92%] bg-emerald-400/80 animate-pulse" />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center gap-2 bg-slate-950/90 text-xs text-slate-300">
                 <Camera className="h-4 w-4 animate-pulse" />
                 <span>Starting camera…</span>
               </div>
@@ -528,7 +635,7 @@ export function BarcodeScannerModal({
 
         {(scanning || cameraError) && (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {torchSupported && (
                 <PixelButton
                   type="button"
@@ -561,18 +668,18 @@ export function BarcodeScannerModal({
         )}
 
         {cameraError && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
             {cameraError}
           </div>
         )}
 
         {scanNotice && (
-          <div className="rounded-xl border border-sky-200 bg-sky-50 p-2.5 text-xs text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300">
+          <div className="rounded-xl border border-sky-200 bg-sky-50 p-2 text-xs text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300">
             {scanNotice}
           </div>
         )}
 
-        <form onSubmit={handleManualSubmit} className="space-y-2.5 border-t border-slate-100 pt-3 dark:border-slate-800">
+        <form onSubmit={handleManualSubmit} className="space-y-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
           <PixelInput
             autoFocus={Boolean(cameraError)}
             label="Manual Barcode / SKU Entry"

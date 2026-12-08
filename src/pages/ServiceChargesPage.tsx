@@ -5,6 +5,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS, toISTDateString } from '../lib/format'
 import type { PaymentMethod, Product, RepairJobStatus, ServiceCatalogItem, ServicePartUsed, ServiceRecord } from '../types/database'
 import {
@@ -93,6 +94,24 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
   const [savingCat, setSavingCat] = useState(false)
 
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'job' | 'catalog'; id: string; label: string } | null>(null)
+
+  const hasUnsavedServiceForm =
+    (recordModalOpen &&
+      Boolean(
+        serviceName.trim() ||
+          customerName.trim() ||
+          customerPhone.trim() ||
+          deviceBrand.trim() ||
+          mobileModel.trim() ||
+          imeiNumber.trim() ||
+          problemDescription.trim()
+      )) ||
+    (catalogModalOpen && Boolean(catName.trim() || catDesc.trim()))
+
+  useUnsavedChangesWarning(hasUnsavedServiceForm, {
+    title: 'Discard Service Entry?',
+    message: 'You have unsaved repair or service details entered. Going back or leaving now will discard them.',
+  })
 
   const loadData = useCallback(async () => {
     if (!health.ok) {

@@ -4,6 +4,7 @@ import { apiGet, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
 import type { PaymentMethod, Product, Sale, SaleItem, SalesReturn } from '../types/database'
 import {
@@ -41,6 +42,14 @@ export function SalesReturnsPage() {
   const [conditionStatus, setConditionStatus] = useState<'sellable' | 'damaged'>('sellable')
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  useUnsavedChangesWarning(
+    modalOpen && Boolean(selectedSaleId || productId || reason.trim() || notes.trim()),
+    {
+      title: 'Discard Sales Return?',
+      message: 'You have unsaved sales return details entered. Going back or leaving now will discard them.',
+    }
+  )
 
   const loadData = useCallback(async () => {
     if (!health.ok) {

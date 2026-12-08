@@ -16,6 +16,7 @@ import { useAuth } from '../context/AuthContext'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { useDebouncedValue } from '../lib/hooks'
 import {
   clearSavedCart,
@@ -121,6 +122,24 @@ export function NewSalePage() {
   const [quickCustName, setQuickCustName] = useState('')
   const [quickCustPhone, setQuickCustPhone] = useState('')
   const [savingCust, setSavingCust] = useState(false)
+
+  const hasUnsavedBill =
+    cart.length > 0 ||
+    Boolean(
+      customerName.trim() ||
+        customerPhone.trim() ||
+        notes.trim() ||
+        Number(invoiceDiscount || 0) > 0 ||
+        (isPartialPayment && Number(paidAmount || 0) > 0) ||
+        (isSplitPayment &&
+          (Number(splitCash || 0) > 0 || Number(splitUpi || 0) > 0 || Number(splitCard || 0) > 0))
+    )
+
+  const { allowNavigation } = useUnsavedChangesWarning(hasUnsavedBill, {
+    title: 'Leave Billing Screen?',
+    message:
+      'You have bill items or customer details entered on this screen. Going back or switching pages now may leave this bill incomplete.',
+  })
 
   // Persist cart state across accidental refreshes
   useEffect(() => {
@@ -507,6 +526,7 @@ export function NewSalePage() {
       showToast(`Bill ${result.sale?.invoice_number || ''} saved & stock updated!`, 'success')
       resetCartState()
       triggerSyncRefresh()
+      allowNavigation()
       if (result.sale?.id) {
         navigate(`/sales/invoice/${result.sale.id}`)
       } else {

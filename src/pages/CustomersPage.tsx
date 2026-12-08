@@ -5,6 +5,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type { Customer, PaymentMethod, PaymentRecord, Sale, SaleItem, ServiceRecord } from '../types/database'
 import {
@@ -38,6 +39,14 @@ export function CustomersPage() {
   const [address, setAddress] = useState('')
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
+
+  useUnsavedChangesWarning(
+    modalOpen && Boolean(name.trim() || phone.trim() || email.trim() || address.trim() || notes.trim()),
+    {
+      title: 'Discard Customer Changes?',
+      message: 'You have unsaved customer details entered. Going back or leaving now will discard them.',
+    }
+  )
 
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [ledgerLoading, setLedgerLoading] = useState(false)

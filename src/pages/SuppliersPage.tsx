@@ -4,6 +4,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type { PaymentMethod, Purchase, Supplier } from '../types/database'
 import {
@@ -39,6 +40,23 @@ export function SuppliersPage() {
   const [address, setAddress] = useState('')
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
+
+  useUnsavedChangesWarning(
+    modalOpen &&
+      Boolean(
+        name.trim() ||
+          companyName.trim() ||
+          gstin.trim() ||
+          contact.trim() ||
+          email.trim() ||
+          address.trim() ||
+          notes.trim()
+      ),
+    {
+      title: 'Discard Supplier Changes?',
+      message: 'You have unsaved supplier details entered. Going back or leaving now will discard them.',
+    }
+  )
 
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null)
   const [payAmt, setPayAmt] = useState('')

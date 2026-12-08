@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from '../context/ThemeContext'
 import { ConfirmProvider } from '../context/ConfirmContext'
+import { UnsavedChangesProvider } from '../context/UnsavedChangesContext'
 import { ToastProvider } from '../context/ToastContext'
 import {
   clearSavedCart,
@@ -779,5 +780,54 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
 
     expect(onDetected).toHaveBeenCalledWith('8806095512345')
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns before leaving ProductFormPage when unsaved product details are entered', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/api/categories') return { categories: [{ id: 'cat-1', name: 'Smartphones' }] }
+      if (path === '/api/suppliers') return { suppliers: [] }
+      if (path === '/api/locations') return { locations: [] }
+      if (path === '/api/catalog-options') return { options: [] }
+      return {}
+    })
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <MemoryRouter initialEntries={['/products/new']}>
+              <UnsavedChangesProvider>
+                <Routes>
+                  <Route path="/products/new" element={<ProductFormPage />} />
+                  <Route path="/products" element={<div>Products Catalog Page</div>} />
+                </Routes>
+              </UnsavedChangesProvider>
+            </MemoryRouter>
+          </ConfirmProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+
+    const nameInput = await screen.findByPlaceholderText(/e\.g\. Samsung Galaxy A55 5G/i)
+    fireEvent.change(nameInput, { target: { value: 'OnePlus 13R 5G' } })
+
+    // Try navigating back -> triggers warning confirmation modal
+    fireEvent.click(screen.getByRole('button', { name: /go back/i }))
+    expect(await screen.findByText('Discard New Product?')).toBeInTheDocument()
+
+    // Click "Stay Here" -> stays on form with typed name preserved
+    fireEvent.click(screen.getByRole('button', { name: /Stay Here/i }))
+    await waitFor(() => {
+      expect(screen.queryByText('Discard New Product?')).not.toBeInTheDocument()
+    })
+    expect((screen.getByPlaceholderText(/e\.g\. Samsung Galaxy A55 5G/i) as HTMLInputElement).value).toBe(
+      'OnePlus 13R 5G'
+    )
+
+    // Try leaving again -> click "Leave Page" -> navigates cleanly
+    fireEvent.click(screen.getByRole('button', { name: /go back/i }))
+    expect(await screen.findByText('Discard New Product?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Leave Page/i }))
+    expect(await screen.findByText('Products Catalog Page')).toBeInTheDocument()
   })
 })

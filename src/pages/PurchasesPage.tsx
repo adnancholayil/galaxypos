@@ -4,6 +4,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime, generateIdempotencyKey, roundMoney } from '../lib/format'
 import type { Product, Purchase, PurchaseItem, PurchasePaymentMethod, Supplier } from '../types/database'
 import {
@@ -65,6 +66,20 @@ export function PurchasesPage() {
   const [savingEdit, setSavingEdit] = useState(false)
   const [page, setPage] = useState(1)
   const pageSize = 20
+
+  const hasUnsavedPurchase =
+    (formOpen &&
+      (Boolean(supplierId) ||
+        Boolean(invoiceNumber.trim()) ||
+        Boolean(notes.trim()) ||
+        Boolean(paidAmount.trim()) ||
+        lines.some((l) => Boolean(l.productId) || Number(l.unitCost || 0) > 0 || Boolean(l.imeisText?.trim())))) ||
+    Boolean(editPurchase)
+
+  useUnsavedChangesWarning(hasUnsavedPurchase, {
+    title: 'Discard Purchase Entry?',
+    message: 'You have unsaved purchase details or line items entered. Going back or leaving now will discard them.',
+  })
 
   const loadData = useCallback(async () => {
     if (!health.ok) {

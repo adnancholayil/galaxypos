@@ -4,6 +4,7 @@ import { apiDownload, apiGet, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { downloadTextFile, toISTDateString } from '../lib/format'
 import type { Product, ProductCategory } from '../types/database'
 import {
@@ -78,6 +79,11 @@ export function ProductImportExportPage() {
   const [exportEnd, setExportEnd] = useState('')
   const [exportCatId, setExportCatId] = useState('all')
   const [exporting, setExporting] = useState(false)
+
+  useUnsavedChangesWarning(rawRows.length > 0 && !importResult, {
+    title: 'Discard Pending Product Import?',
+    message: 'You loaded a spreadsheet ready to import. Going back or leaving now will discard it.',
+  })
 
   useEffect(() => {
     if (!health.ok) return

@@ -4,6 +4,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS, toISTDateString } from '../lib/format'
 import type { Expense, PaymentMethod } from '../types/database'
 import {
@@ -41,6 +42,14 @@ export function ExpensesPage() {
   const [expenseDate, setExpenseDate] = useState(() => toISTDateString())
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
+
+  useUnsavedChangesWarning(
+    modalOpen && Boolean(title.trim() || amount.trim() || notes.trim()),
+    {
+      title: 'Discard Expense Entry?',
+      message: 'You have unsaved expense details entered. Going back or leaving now will discard them.',
+    }
+  )
 
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null)
   const [deleting, setDeleting] = useState(false)

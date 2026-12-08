@@ -565,13 +565,33 @@ async function pushWeeklyToGoogleSheet(webhookUrl, { shopName, periodStart, peri
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ shopName, periodStart, periodEnd, summary, sheets }),
   })
+  const bodyText = await pushRes.text().catch(() => '')
   if (!pushRes.ok) {
-    const text = await pushRes.text().catch(() => '')
     const err = new Error(
-      `Google Apps Script returned ${pushRes.status}: ${text.slice(0, 180) || 'Failed to push sheet'}`
+      `Google Apps Script returned ${pushRes.status}: ${bodyText.slice(0, 180) || 'Failed to push sheet'}`
     )
     err.statusCode = 502
     throw err
+  }
+  const trimmed = bodyText.trim()
+  if (trimmed.startsWith('<')) {
+    const err = new Error(
+      'Google Apps Script returned an HTML login/error page. Ensure Web App deployment access is set to "Anyone".'
+    )
+    err.statusCode = 502
+    throw err
+  }
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (parsed && parsed.ok === false) {
+        const err = new Error(String(parsed.error || 'Google Apps Script reported failure'))
+        err.statusCode = 502
+        throw err
+      }
+    } catch (parseErr) {
+      if (parseErr && parseErr.statusCode === 502) throw parseErr
+    }
   }
 }
 
@@ -2487,16 +2507,19 @@ export async function handleApiRequest(req, res) {
         sheetLayout: body.sheetLayout || url.searchParams.get('sheetLayout') || 'single_partitioned',
       })
 
-      if (body.weekendKey || body.autoSyncWeekKey) {
-        await markWeekendBackupInSettings(db, shopId, {
-          weekendKey: body.weekendKey,
-          autoSyncWeekKey: body.autoSyncWeekKey,
-        })
+      const markSyncedIfRequested = async () => {
+        if (body.weekendKey || body.autoSyncWeekKey) {
+          await markWeekendBackupInSettings(db, shopId, {
+            weekendKey: body.weekendKey,
+            autoSyncWeekKey: body.autoSyncWeekKey,
+          })
+        }
       }
 
       const format = String(body.format || url.searchParams.get('format') || 'json').toLowerCase()
       if (format === 'xlsx') {
         const buf = sheetsToXlsxBuffer(payload.sheets)
+        await markSyncedIfRequested()
         res.writeHead(200, {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           'Content-Disposition': `attachment; filename="galaxy-mobiles-weekly-backup-${payload.periodStart}-to-${payload.periodEnd}.xlsx"`,
@@ -2504,14 +2527,17 @@ export async function handleApiRequest(req, res) {
         return res.end(buf)
       }
 
-      if (body.action === 'google_sheet_push' && body.webhookUrl) {
-        await pushWeeklyToGoogleSheet(body.webhookUrl, {
+      if (body.action === 'google_sheet_push') {
+        const targetWebhook = String(body.webhookUrl || DEFAULT_WEEKLY_WEBHOOK_URL).trim()
+        await pushWeeklyToGoogleSheet(targetWebhook, {
           shopName: shop.name,
           ...payload,
         })
+        await markSyncedIfRequested()
         return sendJson(res, 200, { pushed: true, ...payload })
       }
 
+      await markSyncedIfRequested()
       return sendJson(res, 200, payload)
     }
 

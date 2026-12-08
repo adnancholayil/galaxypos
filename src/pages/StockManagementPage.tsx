@@ -14,6 +14,7 @@ import { apiGetWithCache, apiPatch, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { useDebouncedValue } from '../lib/hooks'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type {
@@ -105,6 +106,19 @@ export function StockManagementPage({
   const [imeiSerial, setImeiSerial] = useState('')
   const [imeiLocId, setImeiLocId] = useState('')
   const [savingImei, setSavingImei] = useState(false)
+
+  const hasUnsavedStockChanges =
+    Boolean(adjustTarget) ||
+    (mode === 'adjustment' && (Boolean(quickProdId) || Boolean(adjustReason.trim()))) ||
+    Boolean(newLocName.trim() || newLocCode.trim()) ||
+    (transferModalOpen && Boolean(trProdId || trReason.trim())) ||
+    (assignModalOpen && Boolean(assignProdId)) ||
+    (imeiModalOpen && Boolean(imeiProdId || imei1.trim() || imei2.trim() || imeiSerial.trim()))
+
+  useUnsavedChangesWarning(hasUnsavedStockChanges, {
+    title: 'Discard Stock Entry?',
+    message: 'You have unsaved stock adjustment or IMEI details entered. Going back or leaving now will discard them.',
+  })
 
   const loadData = useCallback(async () => {
     if (!health.ok && isOnline) {

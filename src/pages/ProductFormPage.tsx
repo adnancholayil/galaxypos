@@ -1,10 +1,11 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Edit3, Plus, Save, ScanBarcode, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import type {
   CatalogOption,
   Product,
@@ -87,6 +88,105 @@ export function ProductFormPage() {
   const [taxRate, setTaxRate] = useState('0')
   const [description, setDescription] = useState('')
   const [imageUrl, setImageUrl] = useState('')
+  const editSnapshotRef = useRef<string | null>(null)
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        productType,
+        subcategory,
+        supplierId,
+        defaultLocationId,
+        name,
+        brand,
+        model,
+        categoryId,
+        sku,
+        barcode,
+        imeiNumber,
+        serialNumber,
+        ram,
+        storage,
+        color,
+        purchasePrice,
+        sellingPrice,
+        quantity,
+        minStockLevel,
+        warrantyMonths,
+        warrantyNotes,
+        taxRate,
+        description,
+        imageUrl,
+      }),
+    [
+      productType,
+      subcategory,
+      supplierId,
+      defaultLocationId,
+      name,
+      brand,
+      model,
+      categoryId,
+      sku,
+      barcode,
+      imeiNumber,
+      serialNumber,
+      ram,
+      storage,
+      color,
+      purchasePrice,
+      sellingPrice,
+      quantity,
+      minStockLevel,
+      warrantyMonths,
+      warrantyNotes,
+      taxRate,
+      description,
+      imageUrl,
+    ]
+  )
+
+  const hasVariantDraft = Boolean(
+    varName.trim() || varSku.trim() || varBarcode.trim() || varBuy.trim() || varSell.trim()
+  )
+
+  const hasNewProductEdits =
+    productType !== 'smartphone' ||
+    Boolean(
+      subcategory.trim() ||
+        supplierId ||
+        defaultLocationId ||
+        name.trim() ||
+        brand.trim() ||
+        model.trim() ||
+        sku.trim() ||
+        barcode.trim() ||
+        imeiNumber.trim() ||
+        serialNumber.trim() ||
+        ram.trim() ||
+        storage.trim() ||
+        color.trim() ||
+        purchasePrice.trim() ||
+        sellingPrice.trim() ||
+        (quantity !== '0' && quantity !== '') ||
+        (minStockLevel !== '3' && minStockLevel !== '') ||
+        (warrantyMonths !== '12' && warrantyMonths !== '') ||
+        warrantyNotes.trim() ||
+        (taxRate !== '0' && taxRate !== '') ||
+        description.trim() ||
+        imageUrl.trim()
+    )
+
+  const isDirty = isEdit
+    ? (!loading && editSnapshotRef.current !== null && currentSnapshot !== editSnapshotRef.current) ||
+      hasVariantDraft
+    : hasNewProductEdits || hasVariantDraft
+
+  const { allowNavigation } = useUnsavedChangesWarning(isDirty, {
+    title: isEdit ? 'Discard Product Changes?' : 'Discard New Product?',
+    message:
+      'You have unsaved product details typed in this form. Going back or leaving now will discard them.',
+  })
 
   useEffect(() => {
     if (shopLoading || !health.ok) return
@@ -174,13 +274,40 @@ export function ProductFormPage() {
         setTaxRate(String(p.tax_rate ?? 0))
         setDescription(p.description || '')
         setImageUrl(p.image_url || '')
+        editSnapshotRef.current = JSON.stringify({
+          productType: p.product_type || 'smartphone',
+          subcategory: p.subcategory || '',
+          supplierId: p.supplier_id || '',
+          defaultLocationId: p.default_location_id || '',
+          name: p.name,
+          brand: p.brand || '',
+          model: p.model || '',
+          categoryId: p.category_id || '',
+          sku: p.sku,
+          barcode: p.barcode || '',
+          imeiNumber: p.imei_number || '',
+          serialNumber: p.serial_number || '',
+          ram: p.ram || '',
+          storage: p.storage || '',
+          color: p.color || '',
+          purchasePrice: String(p.purchase_price),
+          sellingPrice: String(p.selling_price),
+          quantity: String(p.quantity),
+          minStockLevel: String(p.min_stock_level),
+          warrantyMonths: String(p.warranty_months ?? 0),
+          warrantyNotes: p.warranty_notes || '',
+          taxRate: String(p.tax_rate ?? 0),
+          description: p.description || '',
+          imageUrl: p.image_url || '',
+        })
         setLoading(false)
       })
       .catch(() => {
         showToast('Product not found', 'error')
+        allowNavigation()
         navigate('/products')
       })
-  }, [isEdit, id, shopLoading, health.ok, navigate, showToast])
+  }, [isEdit, id, shopLoading, health.ok, navigate, showToast, allowNavigation])
 
   const generateSku = () => {
     const prefix = (brand || 'GM').replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'GM'
@@ -269,6 +396,7 @@ export function ProductFormPage() {
         await apiPatch(`/api/products/${id}`, payload)
         showToast('Product updated!', 'success')
         triggerSyncRefresh()
+        allowNavigation()
         navigate(`/products/${id}`)
       } else {
         const { product } = await apiPost<{ product: Product }>('/api/products', {
@@ -277,6 +405,7 @@ export function ProductFormPage() {
         })
         showToast('Product added to Galaxy Mobiles inventory!', 'success')
         triggerSyncRefresh()
+        allowNavigation()
         navigate(`/products/${product.id}`)
       }
     } catch (err) {

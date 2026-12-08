@@ -5,6 +5,7 @@ import { apiGet, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime, roundMoney, toISTDateString } from '../lib/format'
 import type { DailyCashClosing } from '../types/database'
 import { PageHeader, PixelBadge, PixelButton, PixelCard, PixelInput, PixelTextarea } from '../components/ui/PixelComponents'
@@ -44,6 +45,14 @@ export function DailyCashSummaryPage() {
   const [closingNotes, setClosingNotes] = useState('')
   const [closing, setClosing] = useState(false)
   const [loading, setLoading] = useState(true)
+
+  useUnsavedChangesWarning(
+    !closedRecord && Boolean(actualCash.trim() || closingNotes.trim()),
+    {
+      title: 'Leave Cash Closing?',
+      message: 'You have entered cash closing numbers that are not saved yet. Going back or leaving now will discard them.',
+    }
+  )
 
   const loadData = useCallback(async () => {
     if (!health.ok) {

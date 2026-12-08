@@ -4,6 +4,7 @@ import { apiGet, apiPost } from '../lib/api'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
+import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type { ExchangeRecord, PaymentMethod, Product } from '../types/database'
 import {
@@ -40,6 +41,15 @@ export function ExchangeManagementPage() {
   const [restockReturned, setRestockReturned] = useState(true)
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  useUnsavedChangesWarning(
+    modalOpen &&
+      Boolean(returnedId || replacementId || customerName.trim() || customerPhone.trim() || notes.trim()),
+    {
+      title: 'Discard Exchange Entry?',
+      message: 'You have unsaved exchange details entered. Going back or leaving now will discard them.',
+    }
+  )
 
   const loadData = useCallback(async () => {
     if (!health.ok) {
