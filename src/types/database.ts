@@ -211,6 +211,7 @@ export interface Purchase {
   payment_status: 'paid' | 'partial' | 'unpaid'
   payment_method: PurchasePaymentMethod
   notes: string
+  created_by_name?: string
   created_at: string
   purchase_items?: PurchaseItem[]
 }
@@ -237,6 +238,7 @@ export interface Sale {
   reversal_reason: string | null
   reversed_at: string | null
   notes: string
+  created_by_name?: string
   created_at: string
 }
 
@@ -329,6 +331,7 @@ export interface ServiceRecord {
   delivery_status: 'pending' | 'ready' | 'delivered'
   service_date: string
   delivered_at: string | null
+  created_by_name?: string
   created_at: string
 }
 
@@ -355,6 +358,7 @@ export interface StockMovement {
   reference_type: string
   reference_id: string | null
   reason: string
+  created_by_name?: string
   created_at: string
   products?: { name: string; sku: string; brand: string }
   stock_locations?: { name: string } | null
@@ -369,6 +373,7 @@ export interface Expense {
   payment_method: PaymentMethod
   expense_date: string
   notes: string
+  created_by_name?: string
   created_at: string
   updated_at: string
 }
@@ -384,6 +389,7 @@ export interface PaymentRecord {
   direction: 'in' | 'out'
   notes: string
   paid_at: string
+  created_by_name?: string
   created_at: string
 }
 
@@ -410,6 +416,7 @@ export interface SalesReturn {
   condition_status?: 'sellable' | 'damaged'
   items: ReturnLineItem[]
   notes: string
+  created_by_name?: string
   created_at: string
 }
 
@@ -456,6 +463,7 @@ export interface FeatureSettings {
   backup_restore: boolean
   dark_mode: boolean
   allow_negative_stock: boolean
+  show_creator_name: boolean
 }
 
 export interface DashboardWidgetSettings {
@@ -482,6 +490,7 @@ export interface ExchangeRecord {
   payment_method: PaymentMethod
   restock_returned: boolean
   notes: string
+  created_by_name?: string
   created_at: string
 }
 
@@ -534,6 +543,7 @@ export interface ShopOrder {
   notes: string
   status: 'pending' | 'ordered'
   ordered_at: string | null
+  created_by_name?: string
   created_at: string
   updated_at: string
 }

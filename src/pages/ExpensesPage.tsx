@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS, toISTDateString } from '../lib/format'
 import type { Expense, PaymentMethod } from '../types/database'
 import {
+  CreatorTag,
   EmptyState,
   PageHeader,
   PixelBadge,
@@ -21,7 +22,8 @@ import {
 const EXPENSE_CATEGORIES = ['Rent', 'Electricity & Internet', 'Staff Salary', 'Shop Maintenance', 'Transport & Courier', 'Marketing', 'General']
 
 export function ExpensesPage() {
-  const { health, syncTick, triggerSyncRefresh } = useShop()
+  const { health, syncTick, triggerSyncRefresh, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const { showToast } = useToast()
   const confirm = useConfirm()
 
@@ -212,6 +214,7 @@ export function ExpensesPage() {
                     <td className="px-4 py-3.5">
                       <p className="font-semibold text-slate-900 dark:text-white">{exp.title}</p>
                       {exp.notes && <p className="text-xs text-slate-500">{exp.notes}</p>}
+                      <CreatorTag name={exp.created_by_name} show={showCreator} />
                     </td>
                     <td className="px-4 py-3.5"><PixelBadge tone="neutral">{exp.category}</PixelBadge></td>
                     <td className="px-4 py-3.5 text-xs">{PAYMENT_METHOD_LABELS[exp.payment_method] || exp.payment_method}</td>

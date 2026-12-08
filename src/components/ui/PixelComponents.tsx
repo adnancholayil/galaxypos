@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Search, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Search, User, X } from 'lucide-react'
 
 export function PixelCard({
   children,
@@ -566,5 +566,30 @@ export function SearchableSelect({
         </div>
       </PixelModal>
     </div>
+  )
+}
+
+export function CreatorTag({
+  name,
+  show = true,
+  prefix = 'By',
+  className = '',
+}: {
+  name?: string | null
+  show?: boolean
+  prefix?: string
+  className?: string
+}) {
+  const clean = typeof name === 'string' ? name.trim() : ''
+  if (!show || !clean) return null
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-[10px] font-medium text-[var(--pixel-text-muted)] ${className}`}
+    >
+      <User className="h-2.5 w-2.5 shrink-0 opacity-75" />
+      <span className="truncate">
+        {prefix} {clean}
+      </span>
+    </span>
   )
 }

@@ -108,15 +108,22 @@ vi.mock('../lib/api', () => ({
   apiPatch: vi.fn(),
   apiDelete: vi.fn(),
   apiDownload: vi.fn(),
+  getActiveUserName: vi.fn(() => ''),
+  setActiveUserName: vi.fn(),
 }))
+
+const mockSignIn = vi.fn(async () => {})
+const mockUpdateUserName = vi.fn(async () => {})
 
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
     session: { access_token: 'test-jwt', user: { id: 'owner-1', email: 'owner@galaxymobiles.in' } },
     user: { id: 'owner-1', email: 'owner@galaxymobiles.in' },
+    userName: 'Adnan',
     loading: false,
-    signIn: vi.fn(),
+    signIn: mockSignIn,
     signOut: vi.fn(),
+    updateUserName: mockUpdateUserName,
     updateAccount: vi.fn(async () => ({ emailConfirmationPending: false })),
   }),
 }))
@@ -235,7 +242,8 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     expect(screen.getByText('Warranty Tracking')).toBeInTheDocument()
   })
 
-  it('renders owner-only LoginPage without signup, roles, or shop creation', () => {
+  it('renders owner-only LoginPage without signup, roles, or shop creation', async () => {
+    mockSignIn.mockClear()
     wrap(<LoginPage />)
     expect(screen.getByText('GALAXY MOBILES POS')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Sign In to Galaxy POS/i })).toBeInTheDocument()
@@ -243,10 +251,21 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     expect(screen.queryByText(/Create First Admin/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Staff/i)).not.toBeInTheDocument()
 
+    const nameInput = screen.getByLabelText(/Your Name/i) as HTMLInputElement
+    const emailInput = screen.getByLabelText(/Owner Email/i) as HTMLInputElement
     const pw = screen.getByPlaceholderText(/Enter owner password/i) as HTMLInputElement
     expect(pw.type).toBe('password')
     fireEvent.click(screen.getByRole('button', { name: /Show password/i }))
     expect(pw.type).toBe('text')
+
+    fireEvent.change(nameInput, { target: { value: 'Salman' } })
+    fireEvent.change(emailInput, { target: { value: 'owner@galaxymobiles.in' } })
+    fireEvent.change(pw, { target: { value: 'secret123' } })
+    fireEvent.click(screen.getByRole('button', { name: /Sign In to Galaxy POS/i }))
+
+    await waitFor(() => {
+      expect(mockSignIn).toHaveBeenCalledWith('owner@galaxymobiles.in', 'secret123', 'Salman')
+    })
   })
 
   it('persists cart across refresh and deduplicates offline queued bills by idempotency_key', () => {
@@ -453,6 +472,7 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
                 customer_phone: '9876543210',
                 quantity: 1,
                 notes: 'Black frame',
+                created_by_name: 'Adnan',
                 status: 'pending',
                 ordered_at: null,
                 created_at: '2026-12-08T09:00:00Z',
@@ -475,6 +495,7 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
         customer_phone: '9876543210',
         quantity: 1,
         notes: 'Black frame',
+        created_by_name: 'Adnan',
         status: 'ordered',
         ordered_at: '2026-12-08T10:00:00Z',
         created_at: '2026-12-08T09:00:00Z',
@@ -484,6 +505,7 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
 
     wrap(<HomeOrdersSection />)
     expect(await screen.findByText('iPhone 15 OLED Display')).toBeInTheDocument()
+    expect(screen.getByText(/By Adnan/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Ordered/i }))
     expect(await screen.findByText('Mark Order as Ordered?')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }))
@@ -592,6 +614,30 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
 
     await waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith('/api/shop/clear-data', { scope: 'transactions' })
+    })
+  })
+
+  it('toggles Show Creator Name ON/OFF in SettingsPage and persists to /api/shop', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/api/categories') return { categories: [] }
+      if (path === '/api/catalog-options') return { options: [] }
+      return {}
+    })
+    vi.mocked(apiPatch).mockResolvedValueOnce({ shop: { id: 'shop-1', name: 'GALAXY MOBILES' } })
+
+    wrap(<SettingsPage />)
+    const toggleSwitch = await screen.findByRole('switch', { name: /Show Creator Name: ON/i })
+    fireEvent.click(toggleSwitch)
+
+    expect(await screen.findByText('Turn OFF Creator Name Display?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Turn OFF$/i }))
+
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenCalledWith('/api/shop', {
+        settingsUpdates: {
+          features: expect.objectContaining({ show_creator_name: false }),
+        },
+      })
     })
   })
 })

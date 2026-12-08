@@ -66,6 +66,8 @@ vi.mock('../lib/api', () => ({
   apiPost: vi.fn(),
   apiPatch: vi.fn(),
   apiDelete: vi.fn(),
+  getActiveUserName: vi.fn(() => 'Adnan'),
+  setActiveUserName: vi.fn(),
 }))
 
 function wrap(ui: React.ReactElement, initialEntries = ['/']) {

@@ -7,6 +7,7 @@ import { useDebouncedValue } from '../lib/hooks'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
 import type { PaymentRecord, Sale } from '../types/database'
 import {
+  CreatorTag,
   EmptyState,
   PageHeader,
   PaginationBar,
@@ -19,7 +20,8 @@ import {
 } from '../components/ui/PixelComponents'
 
 export function PaymentsPage() {
-  const { health, isOnline, syncTick } = useShop()
+  const { health, isOnline, syncTick, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const navigate = useNavigate()
 
   const [payments, setPayments] = useState<PaymentRecord[]>([])
@@ -202,7 +204,10 @@ export function PaymentsPage() {
                         {p.reference_type.replace('_', ' ')}
                       </PixelBadge>
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-700 dark:text-slate-200">{p.notes || '—'}</td>
+                    <td className="px-4 py-3 text-xs text-slate-700 dark:text-slate-200">
+                      <div>{p.notes || '—'}</div>
+                      <CreatorTag name={p.created_by_name} show={showCreator} />
+                    </td>
                     <td className="px-4 py-3 text-xs">{PAYMENT_METHOD_LABELS[p.payment_method] || p.payment_method}</td>
                     <td className={`px-4 py-3 text-right font-bold ${p.direction === 'in' ? 'text-emerald-600' : 'text-rose-600'}`}>
                       {p.direction === 'in' ? '+' : '-'}{formatINR(p.amount)}

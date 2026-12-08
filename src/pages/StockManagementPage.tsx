@@ -25,6 +25,7 @@ import type {
   StockTransfer,
 } from '../types/database'
 import {
+  CreatorTag,
   PageHeader,
   PaginationBar,
   PixelBadge,
@@ -949,7 +950,10 @@ export function StockManagementPage({
                     <td className="px-4 py-3 text-right text-xs text-[var(--pixel-text-muted)]">
                       {m.quantity_before} → {m.quantity_after}
                     </td>
-                    <td className="px-4 py-3 text-xs text-[var(--pixel-text-muted)]">{m.reason}</td>
+                    <td className="px-4 py-3 text-xs text-[var(--pixel-text-muted)]">
+                      <div>{m.reason}</div>
+                      <CreatorTag name={m.created_by_name} show={isFeatureEnabled('show_creator_name')} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

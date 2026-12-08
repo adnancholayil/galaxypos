@@ -34,7 +34,7 @@ import { apiGetWithCache } from '../lib/api'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type { DashboardMetrics, Product, Purchase, Sale, ServiceRecord } from '../types/database'
 import type { FeatureSettings } from '../types/database'
-import { PageHeader, PixelBadge, PixelButton, PixelCard, SkeletonBox } from '../components/ui/PixelComponents'
+import { CreatorTag, PageHeader, PixelBadge, PixelButton, PixelCard, SkeletonBox } from '../components/ui/PixelComponents'
 
 interface ModuleCardDef {
   title: string
@@ -355,6 +355,7 @@ export function DashboardPage() {
                     <p className="truncate text-[11px] text-[var(--pixel-text-muted)]">
                       {s.customer_name || 'Walk-in'} • {formatISTDateTime(s.sale_date)}
                     </p>
+                    <CreatorTag name={s.created_by_name} show={isFeatureEnabled('show_creator_name')} />
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-xs sm:text-sm font-semibold text-[var(--pixel-text)]">{formatINR(s.total_amount)}</p>

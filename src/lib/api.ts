@@ -2,9 +2,31 @@ import { getValidAccessToken } from './supabaseAuth'
 import { readCache, writeCache } from './offlineQueue'
 
 let unauthorizedHandler: (() => void) | null = null
+const ACTIVE_USER_NAME_KEY = 'gm_active_user_name'
 
 export function setUnauthorizedHandler(handler: () => void) {
   unauthorizedHandler = handler
+}
+
+export function getActiveUserName(): string {
+  try {
+    return (localStorage.getItem(ACTIVE_USER_NAME_KEY) || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+export function setActiveUserName(name: string) {
+  try {
+    const clean = name.trim()
+    if (clean) {
+      localStorage.setItem(ACTIVE_USER_NAME_KEY, clean)
+    } else {
+      localStorage.removeItem(ACTIVE_USER_NAME_KEY)
+    }
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export class OfflineError extends Error {
@@ -26,12 +48,16 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   }
 
   const token = await getValidAccessToken()
+  const activeName = getActiveUserName()
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((options.headers as Record<string, string>) || {}),
   }
   if (token) {
     headers.Authorization = `Bearer ${token}`
+  }
+  if (activeName) {
+    headers['X-User-Name'] = encodeURIComponent(activeName)
   }
 
   let res: Response

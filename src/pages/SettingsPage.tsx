@@ -67,6 +67,7 @@ const FEATURE_TOGGLE_LIST: Array<{ key: keyof FeatureSettings; label: string; de
   { key: 'backup_restore', label: '18. Backup & Restore', desc: 'Full backup & safe restore tools' },
   { key: 'dark_mode', label: '19. Dark Mode Support', desc: 'Allow switching to Material You Dark theme' },
   { key: 'allow_negative_stock', label: 'Allow Negative Stock Billing', desc: 'Optional override to permit billing when stock hits 0' },
+  { key: 'show_creator_name', label: '20. Show Creator / User Name', desc: 'Display small creator/user name tags on Orders, Bills, Invoices, Purchases & Expenses' },
 ]
 
 const PRODUCT_FIELD_TOGGLES: Array<{ key: keyof ProductFieldSettings; label: string }> = [
@@ -94,7 +95,7 @@ const WIDGET_TOGGLE_LIST: Array<{ key: keyof DashboardWidgetSettings; label: str
 ]
 
 export function SettingsPage() {
-  const { user, updateAccount } = useAuth()
+  const { user, userName, updateAccount, updateUserName } = useAuth()
   const {
     shop,
     health,
@@ -155,7 +156,10 @@ export function SettingsPage() {
   const [editOpt, setEditOpt] = useState<CatalogOption | null>(null)
   const [savingOpt, setSavingOpt] = useState(false)
 
-  // Account Email / Password update
+  // Account Email / Password & Active User Name
+  const [activeOperatorName, setActiveOperatorName] = useState(userName || '')
+  const [savingOperatorName, setSavingOperatorName] = useState(false)
+  const [togglingCreatorTag, setTogglingCreatorTag] = useState(false)
   const [loginEmail, setLoginEmail] = useState(user?.email || '')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -233,6 +237,10 @@ export function SettingsPage() {
   useEffect(() => {
     if (user?.email) setLoginEmail(user.email)
   }, [user?.email])
+
+  useEffect(() => {
+    setActiveOperatorName(userName || '')
+  }, [userName])
 
   useEffect(() => {
     if (!shop) return
@@ -443,6 +451,61 @@ export function SettingsPage() {
       showToast(`"${opt.name}" removed`, 'success')
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not delete option', 'error')
+    }
+  }
+
+  const handleSaveOperatorName = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = activeOperatorName.trim()
+    if (!clean) {
+      showToast('Enter your name to tag new orders and bills.', 'error')
+      return
+    }
+    const ok = await confirm({
+      title: 'Update Active User Name?',
+      message: `Set "${clean}" as the active user name for new orders, bills, and records?`,
+      confirmLabel: 'Save User Name',
+      tone: 'primary',
+    })
+    if (!ok) return
+    setSavingOperatorName(true)
+    try {
+      await updateUserName(clean)
+      showToast(`Active user name updated to "${clean}"`, 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update user name', 'error')
+    } finally {
+      setSavingOperatorName(false)
+    }
+  }
+
+  const handleToggleCreatorNameDisplay = async (nextOn: boolean) => {
+    if (togglingCreatorTag) return
+    const ok = await confirm({
+      title: nextOn ? 'Turn ON Creator Name Display?' : 'Turn OFF Creator Name Display?',
+      message: nextOn
+        ? 'Show small creator/user name tags on Orders, Bills, Invoices, Expenses, Purchases & Repairs?'
+        : 'Hide creator/user name tags across Orders, Billing, Invoices, Expenses & Purchases?',
+      confirmLabel: nextOn ? 'Turn ON' : 'Turn OFF',
+      tone: 'warning',
+    })
+    if (!ok) return
+    const nextFeatures = { ...localFeatures, show_creator_name: nextOn }
+    setLocalFeatures(nextFeatures)
+    setTogglingCreatorTag(true)
+    try {
+      await apiPatch('/api/shop', {
+        settingsUpdates: {
+          features: nextFeatures,
+        },
+      })
+      await refreshShop()
+      showToast(`User / creator name display turned ${nextOn ? 'ON' : 'OFF'}`, 'success')
+    } catch (err) {
+      setLocalFeatures(localFeatures)
+      showToast(err instanceof Error ? err.message : 'Failed to update setting', 'error')
+    } finally {
+      setTogglingCreatorTag(false)
     }
   }
 
@@ -780,6 +843,53 @@ export function SettingsPage() {
             )
           })}
         </div>
+      </PixelCard>
+
+      {/* Active User Name & Creator Name ON/OFF Control */}
+      <PixelCard className="p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold">User Identity &amp; Creator Name Display</h2>
+            <p className="text-xs text-[var(--pixel-text-muted)]">
+              Set your logged-in user name and toggle whether creator names show on Orders, Bills, Invoices, Purchases &amp; Expenses.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(localFeatures.show_creator_name)}
+            disabled={togglingCreatorTag}
+            onClick={() => handleToggleCreatorNameDisplay(!localFeatures.show_creator_name)}
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              localFeatures.show_creator_name
+                ? 'border-emerald-500/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] text-[var(--pixel-text-muted)]'
+            }`}
+          >
+            <span
+              className={`inline-block h-2.5 w-2.5 rounded-full ${
+                localFeatures.show_creator_name ? 'bg-emerald-600' : 'bg-slate-400'
+              }`}
+            />
+            Show Creator Name: {localFeatures.show_creator_name ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveOperatorName} className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-end">
+          <div className="sm:col-span-2">
+            <PixelInput
+              label="Active User Name (Recorded as Creator)"
+              placeholder="e.g. Adnan"
+              value={activeOperatorName}
+              onChange={(e) => setActiveOperatorName(e.target.value)}
+              required
+            />
+          </div>
+          <PixelButton type="submit" loading={savingOperatorName}>
+            <Save className="h-4 w-4" />
+            Save User Name
+          </PixelButton>
+        </form>
       </PixelCard>
 
       {/* Owner Account Security (Login Email & Password) */}

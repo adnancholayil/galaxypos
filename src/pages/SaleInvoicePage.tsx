@@ -10,6 +10,7 @@ import { downloadSaleInvoicePdf } from '../lib/invoicePdf'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
 import type { PaymentMethod, Sale, SaleItem, Shop } from '../types/database'
 import {
+  CreatorTag,
   PageHeader,
   PixelBadge,
   PixelButton,
@@ -22,7 +23,8 @@ import {
 
 export function SaleInvoicePage() {
   const { id } = useParams<{ id: string }>()
-  const { shop, loading: shopLoading, triggerSyncRefresh } = useShop()
+  const { shop, loading: shopLoading, triggerSyncRefresh, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const { showToast } = useToast()
   const confirm = useConfirm()
   const navigate = useNavigate()
@@ -239,7 +241,7 @@ export function SaleInvoicePage() {
               <Printer className="h-4 w-4" />
               Print
             </PixelButton>
-            <PixelButton onClick={() => downloadSaleInvoicePdf(effectiveShop, sale, items)}>
+            <PixelButton onClick={() => downloadSaleInvoicePdf(effectiveShop, sale, items, showCreator)}>
               <Download className="h-4 w-4" />
               PDF
             </PixelButton>
@@ -279,6 +281,9 @@ export function SaleInvoicePage() {
             </div>
             <div>Date: {formatISTDateTime(sale.sale_date)}</div>
             <div>Cust: {sale.customer_name || 'Walk-in'} {sale.customer_phone ? `(${sale.customer_phone})` : ''}</div>
+            {showCreator && sale.created_by_name && (
+              <div className="text-[10px] text-slate-600">By: {sale.created_by_name}</div>
+            )}
           </div>
           <div className="py-2 border-b border-dashed border-slate-400 space-y-2">
             {items.map((item) => (
@@ -380,6 +385,9 @@ export function SaleInvoicePage() {
               <p className="text-xs font-medium text-slate-500">
                 Method: {PAYMENT_METHOD_LABELS[sale.payment_method] || sale.payment_method}
               </p>
+              <div className="mt-1 flex sm:justify-end">
+                <CreatorTag name={sale.created_by_name} show={showCreator} prefix="Billed by" />
+              </div>
             </div>
           </div>
 

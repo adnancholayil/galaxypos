@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
-import { Eye, EyeOff, Lock, Mail, ShieldCheck, Smartphone } from 'lucide-react'
+import { Eye, EyeOff, Lock, Mail, ShieldCheck, Smartphone, User } from 'lucide-react'
 import { isSupabaseAuthConfigured } from '../lib/supabaseAuth'
+import { getActiveUserName } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { PixelButton, PixelCard, PixelInput } from '../components/ui/PixelComponents'
@@ -9,6 +10,7 @@ export function LoginPage() {
   const { signIn } = useAuth()
   const { showToast } = useToast()
 
+  const [displayName, setDisplayName] = useState(() => getActiveUserName())
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -17,11 +19,16 @@ export function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    const cleanName = displayName.trim()
+    if (!cleanName) {
+      setErrorMsg('Please enter your name before signing in.')
+      return
+    }
     setErrorMsg(null)
     setSubmitting(true)
     try {
-      await signIn(email, password)
-      showToast('Signed in to Galaxy POS!', 'success')
+      await signIn(email, password, cleanName)
+      showToast(`Signed in to Galaxy POS as ${cleanName}!`, 'success')
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Invalid login credentials')
     } finally {
@@ -62,6 +69,17 @@ export function LoginPage() {
                 {errorMsg}
               </div>
             )}
+
+            <PixelInput
+              label="Your Name *"
+              type="text"
+              autoComplete="name"
+              placeholder="Enter your name (e.g. Adnan)"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              leftIcon={<User className="h-4 w-4" />}
+              required
+            />
 
             <PixelInput
               label="Owner Email"

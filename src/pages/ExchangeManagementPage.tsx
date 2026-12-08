@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type { ExchangeRecord, PaymentMethod, Product } from '../types/database'
 import {
+  CreatorTag,
   EmptyState,
   PageHeader,
   PixelBadge,
@@ -19,7 +20,8 @@ import {
 } from '../components/ui/PixelComponents'
 
 export function ExchangeManagementPage() {
-  const { health, syncTick, triggerSyncRefresh } = useShop()
+  const { health, syncTick, triggerSyncRefresh, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const { showToast } = useToast()
   const confirm = useConfirm()
 
@@ -155,7 +157,10 @@ export function ExchangeManagementPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {exchanges.map((ex) => (
                   <tr key={ex.id}>
-                    <td className="px-4 py-3.5 font-bold text-[#1a73e8]">{ex.exchange_number}</td>
+                    <td className="px-4 py-3.5 font-bold text-[#1a73e8]">
+                      <div>{ex.exchange_number}</div>
+                      <CreatorTag name={ex.created_by_name} show={showCreator} />
+                    </td>
                     <td className="px-4 py-3.5 text-xs text-slate-500">{formatISTDateTime(ex.exchange_date)}</td>
                     <td className="px-4 py-3.5">
                       <p className="font-medium">{ex.customer_name || 'Walk-in'}</p>

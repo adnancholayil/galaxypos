@@ -8,7 +8,7 @@ function pdfCurrency(amount: number): string {
   return `Rs. ${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
-export function downloadSaleInvoicePdf(shop: Shop, sale: Sale, items: SaleItem[]) {
+export function downloadSaleInvoicePdf(shop: Shop, sale: Sale, items: SaleItem[], showCreatorName = true) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const pageWidth = doc.internal.pageSize.getWidth()
 
@@ -59,10 +59,15 @@ export function downloadSaleInvoicePdf(shop: Shop, sale: Sale, items: SaleItem[]
     55
   )
   doc.text(`Status: ${sale.status.toUpperCase()}`, pageWidth - 78, 60)
+  if (showCreatorName && sale.created_by_name) {
+    doc.setFontSize(8.5)
+    doc.text(`Billed by: ${sale.created_by_name}`, pageWidth - 78, 64.5)
+    doc.setFontSize(10)
+  }
 
   // Items table
   autoTable(doc, {
-    startY: 67,
+    startY: 68,
     head: [['#', 'Product / IMEI / Warranty', 'Qty', 'Price', 'Tax', 'Amount']],
     body: items.map((item, idx) => {
       const extras = [

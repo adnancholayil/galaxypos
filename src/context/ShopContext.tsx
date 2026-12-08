@@ -38,6 +38,7 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   backup_restore: true,
   dark_mode: true,
   allow_negative_stock: false,
+  show_creator_name: true,
 }
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetSettings = {

@@ -50,7 +50,7 @@ interface GlobalSearchResults {
 }
 
 export function AppShell() {
-  const { user, signOut } = useAuth()
+  const { user, userName, signOut } = useAuth()
   const {
     shop,
     health,
@@ -316,7 +316,7 @@ export function AppShell() {
                   {shop?.name || 'GALAXY MOBILES'}
                 </p>
                 <p className="truncate text-[11px] font-medium text-[var(--pixel-text-muted)]">
-                  {user?.email || 'Owner POS'}
+                  {userName ? `${userName} • ${user?.email || 'Owner POS'}` : user?.email || 'Owner POS'}
                 </p>
               </div>
             )}
@@ -767,7 +767,14 @@ export function AppShell() {
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0b57d0] text-white">
                   <Smartphone className="h-4.5 w-4.5" />
                 </div>
-                <span className="text-sm font-semibold">{shop?.name || 'GALAXY MOBILES'}</span>
+                <div>
+                  <span className="block text-sm font-semibold">{shop?.name || 'GALAXY MOBILES'}</span>
+                  {userName && (
+                    <span className="block text-[11px] font-medium text-[var(--pixel-text-muted)]">
+                      Signed in: {userName}
+                    </span>
+                  )}
+                </div>
               </div>
               <button
                 type="button"

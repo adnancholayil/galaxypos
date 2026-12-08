@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, generateIdempotencyKey, roundMoney } from '../lib/format'
 import type { Product, Purchase, PurchaseItem, PurchasePaymentMethod, Supplier } from '../types/database'
 import {
+  CreatorTag,
   EmptyState,
   PageHeader,
   PaginationBar,
@@ -28,7 +29,8 @@ interface PurchaseDraftLine {
 }
 
 export function PurchasesPage() {
-  const { health, syncTick, triggerSyncRefresh } = useShop()
+  const { health, syncTick, triggerSyncRefresh, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const { showToast } = useToast()
   const confirm = useConfirm()
 
@@ -325,6 +327,7 @@ export function PurchasesPage() {
                     <p className="text-xs text-[var(--pixel-text-muted)]">
                       {p.supplier_name || 'Direct'} • {formatISTDateTime(p.purchase_date)}
                     </p>
+                    <CreatorTag name={p.created_by_name} show={showCreator} />
                   </div>
                   <PixelBadge tone={p.payment_status === 'paid' ? 'green' : p.payment_status === 'partial' ? 'amber' : 'red'}>
                     {p.payment_status}
@@ -363,7 +366,10 @@ export function PurchasesPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {paginated.map((p) => (
                   <tr key={p.id}>
-                    <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-white">{p.invoice_number}</td>
+                    <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
+                      <div>{p.invoice_number}</div>
+                      <CreatorTag name={p.created_by_name} show={showCreator} />
+                    </td>
                     <td className="px-4 py-3.5 text-slate-700 dark:text-slate-200">{p.supplier_name || 'Direct'}</td>
                     <td className="px-4 py-3.5 text-xs text-slate-500">{formatISTDateTime(p.purchase_date)}</td>
                     <td className="px-4 py-3.5">

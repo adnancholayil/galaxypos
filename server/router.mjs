@@ -51,6 +51,66 @@ function extractErrorMessage(err, fallback) {
   return fallback
 }
 
+function resolveActorName(req, user, bodyName) {
+  const rawHeader = req.headers?.['x-user-name']
+  let headerName = ''
+  if (typeof rawHeader === 'string' && rawHeader.trim()) {
+    try {
+      headerName = decodeURIComponent(rawHeader.trim())
+    } catch {
+      headerName = rawHeader.trim()
+    }
+  }
+  const metaName =
+    typeof user?.user_metadata?.full_name === 'string'
+      ? user.user_metadata.full_name.trim()
+      : ''
+  return (
+    String(bodyName || '').trim() ||
+    headerName ||
+    metaName ||
+    (user?.email ? String(user.email).split('@')[0] : '') ||
+    'Owner'
+  )
+}
+
+function isMissingCreatorColumnErr(err) {
+  return Boolean(
+    err &&
+      (err.code === '42703' ||
+        err.code === 'PGRST204' ||
+        /created_by_name/i.test(String(err.message || '')))
+  )
+}
+
+async function insertSingleWithCreatorFallback(db, table, payload, actorName) {
+  const first = await db
+    .from(table)
+    .insert({ ...payload, created_by_name: actorName })
+    .select()
+    .single()
+  if (!first.error) return first
+  if (!isMissingCreatorColumnErr(first.error)) return first
+  return db.from(table).insert(payload).select().single()
+}
+
+async function attachCreatorName(db, table, id, shopId, actorName) {
+  if (!id || !actorName) return null
+  try {
+    const { data, error } = await db
+      .from(table)
+      .update({ created_by_name: actorName })
+      .eq('id', id)
+      .eq('shop_id', shopId)
+      .select('created_by_name')
+      .maybeSingle()
+    if (error) return null
+    return data?.created_by_name || actorName
+  } catch {
+    return null
+  }
+}
+
 export async function handleApiRequest(req, res) {
   const url = new URL(req.url || '/', 'http://localhost')
   const pathname = url.pathname
@@ -628,6 +688,7 @@ export async function handleApiRequest(req, res) {
 
     if (method === 'POST' && pathname === '/api/stock/adjust') {
       const b = await readJsonBody(req)
+      const actorName = resolveActorName(req, userData.user, b.created_by_name)
       const { data, error } = await db.rpc('pos_adjust_stock', {
         p_shop_id: shopId,
         p_product_id: b.product_id,
@@ -636,6 +697,21 @@ export async function handleApiRequest(req, res) {
         p_reason: String(b.reason || '').trim(),
       })
       if (error) throw error
+      try {
+        const { data: latestMove } = await db
+          .from('stock_movements')
+          .select('id')
+          .eq('shop_id', shopId)
+          .eq('product_id', b.product_id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (latestMove?.id) {
+          await attachCreatorName(db, 'stock_movements', latestMove.id, shopId, actorName)
+        }
+      } catch {
+        // non-blocking creator tag
+      }
       return sendJson(res, 200, { product: data })
     }
 
@@ -662,6 +738,7 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const { data, error } = await db.rpc('pos_create_sale', {
           p_shop_id: shopId,
           p_customer_id: b.customer_id || null,
@@ -677,6 +754,20 @@ export async function handleApiRequest(req, res) {
           p_split_payments: Array.isArray(b.split_payments) ? b.split_payments : [],
         })
         if (error) throw error
+        if (data?.sale?.id && !data?.duplicate) {
+          const savedName = await attachCreatorName(db, 'sales', data.sale.id, shopId, actorName)
+          if (savedName) data.sale.created_by_name = savedName
+          try {
+            await db
+              .from('payments')
+              .update({ created_by_name: actorName })
+              .eq('shop_id', shopId)
+              .eq('reference_type', 'sale')
+              .eq('reference_id', data.sale.id)
+          } catch {
+            // non-blocking if column migration not applied yet
+          }
+        }
         return sendJson(res, 201, data)
       }
     }
@@ -842,16 +933,23 @@ export async function handleApiRequest(req, res) {
         .single()
       if (uErr) throw uErr
 
-      await db.from('payments').insert({
-        shop_id: shopId,
-        reference_type: 'sale',
-        reference_id: saleId,
-        amount,
-        payment_method: b.payment_method || 'cash',
-        payment_status: nextStatus,
-        direction: 'in',
-        notes: b.notes || `Balance collection for ${sale.invoice_number}`,
-      })
+      const actorName = resolveActorName(req, userData.user, b.created_by_name)
+      const { error: payErr } = await insertSingleWithCreatorFallback(
+        db,
+        'payments',
+        {
+          shop_id: shopId,
+          reference_type: 'sale',
+          reference_id: saleId,
+          amount,
+          payment_method: b.payment_method || 'cash',
+          payment_status: nextStatus,
+          direction: 'in',
+          notes: b.notes || `Balance collection for ${sale.invoice_number}`,
+        },
+        actorName
+      )
+      if (payErr) throw payErr
 
       return sendJson(res, 200, { sale: updated })
     }
@@ -887,6 +985,12 @@ export async function handleApiRequest(req, res) {
           p_idempotency_key: b.idempotency_key || null,
         })
         if (error) throw error
+
+        if (data?.purchase?.id && !data?.duplicate) {
+          const actorName = resolveActorName(req, userData.user, b.created_by_name)
+          const savedName = await attachCreatorName(db, 'purchases', data.purchase.id, shopId, actorName)
+          if (savedName) data.purchase.created_by_name = savedName
+        }
 
         if (data?.purchase?.id && !data?.duplicate && Array.isArray(b.items)) {
           for (const line of b.items) {
@@ -1333,15 +1437,17 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const charge = roundMoney(b.service_charge)
         const paid = b.payment_status === 'paid' ? charge : b.payment_status === 'pending' ? 0 : roundMoney(b.paid_amount)
         const jobNumber =
           String(b.job_number || '').trim() ||
           `JOB-${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`
 
-        const { data, error } = await db
-          .from('service_records')
-          .insert({
+        const { data, error } = await insertSingleWithCreatorFallback(
+          db,
+          'service_records',
+          {
             shop_id: shopId,
             service_id: b.service_id || null,
             customer_id: b.customer_id || null,
@@ -1366,9 +1472,9 @@ export async function handleApiRequest(req, res) {
             payment_method: b.payment_method || 'cash',
             status: b.status || 'completed',
             delivery_status: b.delivery_status || (b.status === 'completed' || b.status === 'delivered' ? 'delivered' : 'pending'),
-          })
-          .select()
-          .single()
+          },
+          actorName
+        )
         if (error) throw error
 
         if ((data.status === 'completed' || data.status === 'delivered') && Array.isArray(b.parts_used) && b.parts_used.some((p) => p.product_id)) {
@@ -1380,16 +1486,21 @@ export async function handleApiRequest(req, res) {
         }
 
         if (paid > 0) {
-          await db.from('payments').insert({
-            shop_id: shopId,
-            reference_type: 'service',
-            reference_id: data.id,
-            amount: paid,
-            payment_method: b.payment_method || 'cash',
-            payment_status: b.payment_status || 'paid',
-            direction: 'in',
-            notes: `Service ${jobNumber}: ${data.service_name} (${data.mobile_model})`,
-          })
+          await insertSingleWithCreatorFallback(
+            db,
+            'payments',
+            {
+              shop_id: shopId,
+              reference_type: 'service',
+              reference_id: data.id,
+              amount: paid,
+              payment_method: b.payment_method || 'cash',
+              payment_status: b.payment_status || 'paid',
+              direction: 'in',
+              notes: `Service ${jobNumber}: ${data.service_name} (${data.mobile_model})`,
+            },
+            actorName
+          ).catch(() => {})
         }
         return sendJson(res, 201, { job: data })
       }
@@ -1500,10 +1611,12 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const amt = roundMoney(b.amount)
-        const { data, error } = await db
-          .from('expenses')
-          .insert({
+        const { data, error } = await insertSingleWithCreatorFallback(
+          db,
+          'expenses',
+          {
             shop_id: shopId,
             category: String(b.category || 'General').trim(),
             title: String(b.title || '').trim(),
@@ -1511,9 +1624,9 @@ export async function handleApiRequest(req, res) {
             payment_method: b.payment_method || 'cash',
             expense_date: b.expense_date || new Date().toISOString(),
             notes: String(b.notes || '').trim(),
-          })
-          .select()
-          .single()
+          },
+          actorName
+        )
         if (error) throw error
         return sendJson(res, 201, { expense: data })
       }
@@ -1606,6 +1719,7 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const { data, error } = await db.rpc('pos_create_return', {
           p_shop_id: shopId,
           p_sale_id: b.sale_id || null,
@@ -1617,6 +1731,10 @@ export async function handleApiRequest(req, res) {
           p_condition_status: b.condition_status === 'damaged' ? 'damaged' : 'sellable',
         })
         if (error) throw error
+        if (data?.id) {
+          const savedName = await attachCreatorName(db, 'sales_returns', data.id, shopId, actorName)
+          if (savedName) data.created_by_name = savedName
+        }
         return sendJson(res, 201, { salesReturn: data })
       }
     }
@@ -1634,6 +1752,7 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const { data, error } = await db.rpc('pos_create_exchange', {
           p_shop_id: shopId,
           p_original_sale_id: b.original_sale_id || null,
@@ -1646,6 +1765,10 @@ export async function handleApiRequest(req, res) {
           p_notes: String(b.notes || '').trim(),
         })
         if (error) throw error
+        if (data?.id) {
+          const savedName = await attachCreatorName(db, 'exchanges', data.id, shopId, actorName)
+          if (savedName) data.created_by_name = savedName
+        }
         return sendJson(res, 201, { exchange: data })
       }
     }
@@ -2075,12 +2198,14 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const itemName = String(b.item_name || '').trim()
         if (!itemName) return sendJson(res, 400, { error: 'Product / item name is required.' })
         const qty = Math.max(Math.floor(Number(b.quantity || 1)), 1)
-        const { data, error } = await db
-          .from('shop_orders')
-          .insert({
+        const { data, error } = await insertSingleWithCreatorFallback(
+          db,
+          'shop_orders',
+          {
             shop_id: shopId,
             item_name: itemName,
             customer_name: String(b.customer_name || '').trim(),
@@ -2088,9 +2213,9 @@ export async function handleApiRequest(req, res) {
             quantity: qty,
             notes: String(b.notes || '').trim(),
             status: 'pending',
-          })
-          .select()
-          .single()
+          },
+          actorName
+        )
         if (error) {
           if (missingOrdersTable(error)) {
             return sendJson(res, 503, { error: 'Run migration 0007_audit_fixes_and_orders.sql in Supabase SQL Editor to enable Orders.' })

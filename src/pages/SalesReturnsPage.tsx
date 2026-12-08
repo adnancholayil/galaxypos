@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
 import type { PaymentMethod, Product, Sale, SaleItem, SalesReturn } from '../types/database'
 import {
+  CreatorTag,
   EmptyState,
   PageHeader,
   PixelBadge,
@@ -19,7 +20,8 @@ import {
 } from '../components/ui/PixelComponents'
 
 export function SalesReturnsPage() {
-  const { health, syncTick, triggerSyncRefresh } = useShop()
+  const { health, syncTick, triggerSyncRefresh, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const { showToast } = useToast()
   const confirm = useConfirm()
 
@@ -171,7 +173,10 @@ export function SalesReturnsPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {returns.map((r) => (
                   <tr key={r.id}>
-                    <td className="px-4 py-3.5 font-bold text-[#1a73e8]">{r.return_number}</td>
+                    <td className="px-4 py-3.5 font-bold text-[#1a73e8]">
+                      <div>{r.return_number}</div>
+                      <CreatorTag name={r.created_by_name} show={showCreator} />
+                    </td>
                     <td className="px-4 py-3.5 text-xs text-slate-500">{formatISTDateTime(r.return_date)}</td>
                     <td className="px-4 py-3.5">
                       <p className="font-medium">{r.invoice_number || 'Direct Return'}</p>

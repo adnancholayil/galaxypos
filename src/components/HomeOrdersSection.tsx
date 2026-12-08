@@ -1,19 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Check, ChevronDown, ClipboardList, History, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { apiDelete, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { useAuth } from '../context/AuthContext'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatISTDateTime } from '../lib/format'
 import type { ShopOrder } from '../types/database'
-import { PixelBadge, PixelButton, PixelInput, PixelModal, PixelTextarea } from './ui/PixelComponents'
+import { CreatorTag, PixelBadge, PixelButton, PixelInput, PixelModal, PixelTextarea } from './ui/PixelComponents'
 
 function SwipeOrderCard({
   order,
+  showCreator,
   onMarkOrdered,
   onOpenDetail,
 }: {
   order: ShopOrder
+  showCreator: boolean
   onMarkOrdered: (order: ShopOrder) => void
   onOpenDetail: (order: ShopOrder) => void
 }) {
@@ -60,6 +63,7 @@ function SwipeOrderCard({
               {order.item_name}
             </p>
             <PixelBadge tone="amber">Qty: {order.quantity}</PixelBadge>
+            <CreatorTag name={order.created_by_name} show={showCreator} />
           </div>
           <p className="truncate text-[11px] text-[var(--pixel-text-muted)]">
             {order.customer_name || 'Customer request'}
@@ -84,7 +88,9 @@ function SwipeOrderCard({
 }
 
 export function HomeOrdersSection() {
-  const { health, isOnline, syncTick } = useShop()
+  const { userName } = useAuth()
+  const { health, isOnline, syncTick, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const { showToast } = useToast()
   const confirm = useConfirm()
 
@@ -145,6 +151,7 @@ export function HomeOrdersSection() {
         customer_phone: customerPhone.trim(),
         quantity: Math.max(Math.floor(Number(quantity || 1)), 1),
         notes: notes.trim(),
+        created_by_name: userName || undefined,
       })
       setPendingOrders((prev) => [order, ...prev])
       setItemName('')
@@ -248,6 +255,7 @@ export function HomeOrdersSection() {
             <SwipeOrderCard
               key={order.id}
               order={order}
+              showCreator={showCreator}
               onMarkOrdered={(o) => handleStatusChange(o, 'ordered')}
               onOpenDetail={(o) => setDetailOrder(o)}
             />
@@ -280,9 +288,12 @@ export function HomeOrdersSection() {
                   className="flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--pixel-surface-container)]/70 px-3 py-2 text-left text-xs hover:bg-[var(--pixel-surface-container)] cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <p className="truncate font-medium text-[var(--pixel-text)]">
-                      {h.item_name} (×{h.quantity})
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate font-medium text-[var(--pixel-text)]">
+                        {h.item_name} (×{h.quantity})
+                      </p>
+                      <CreatorTag name={h.created_by_name} show={showCreator} />
+                    </div>
                     <p className="truncate text-[11px] text-[var(--pixel-text-muted)]">
                       {h.customer_name || 'Shop Order'} • Ordered {formatISTDateTime(h.ordered_at || h.updated_at)}
                     </p>
@@ -376,6 +387,11 @@ export function HomeOrdersSection() {
                 <p className="text-[var(--pixel-text-muted)]">Phone</p>
                 <p className="mt-0.5 font-medium">{detailOrder.customer_phone || '—'}</p>
               </div>
+              {showCreator && detailOrder.created_by_name && (
+                <div className="col-span-2 pt-0.5">
+                  <CreatorTag name={detailOrder.created_by_name} show={showCreator} prefix="Created by" />
+                </div>
+              )}
             </div>
             {detailOrder.notes && (
               <div className="rounded-xl border border-[var(--pixel-border)] p-3 text-xs">

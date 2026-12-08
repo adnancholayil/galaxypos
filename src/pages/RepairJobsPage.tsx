@@ -8,6 +8,7 @@ import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type { ServiceRecord } from '../types/database'
 import {
+  CreatorTag,
   EmptyState,
   PageHeader,
   PixelBadge,
@@ -18,7 +19,8 @@ import {
 } from '../components/ui/PixelComponents'
 
 export function RepairJobsPage() {
-  const { health, syncTick, triggerSyncRefresh } = useShop()
+  const { health, syncTick, triggerSyncRefresh, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const { showToast } = useToast()
   const confirm = useConfirm()
   const navigate = useNavigate()
@@ -161,6 +163,7 @@ export function RepairJobsPage() {
                   <PixelBadge tone={j.payment_status === 'paid' ? 'green' : 'amber'}>
                     Pay: {j.payment_status}
                   </PixelBadge>
+                  <CreatorTag name={j.created_by_name} show={showCreator} />
                 </div>
                 <span className="text-[11px] text-slate-400">{formatISTDateTime(j.service_date)}</span>
               </div>

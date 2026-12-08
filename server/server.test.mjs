@@ -302,6 +302,15 @@ describe('Server Data Access Layer & Security Checks', () => {
     expect(migration0007).not.toMatch(/p\.accessory_type/)
     expect(migration0007).toMatch(/information_schema\.columns/)
 
+    const migration0008 = fs.readFileSync(
+      path.join(process.cwd(), 'supabase', 'migrations', '0008_creator_names.sql'),
+      'utf8'
+    )
+    expect(migration0008).toMatch(/created_by_name/)
+    expect(migration0008).toMatch(/information_schema\.tables/)
+    expect(migration0008).toMatch(/shop_orders/)
+    expect(migration0008).toMatch(/sales/)
+
     if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl
     else delete process.env.SUPABASE_URL
     if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey

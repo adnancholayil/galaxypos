@@ -7,6 +7,7 @@ import { useDebouncedValue } from '../lib/hooks'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS, toISTDateString } from '../lib/format'
 import type { Sale } from '../types/database'
 import {
+  CreatorTag,
   EmptyState,
   PageHeader,
   PaginationBar,
@@ -19,7 +20,8 @@ import {
 } from '../components/ui/PixelComponents'
 
 export function SalesHistoryPage() {
-  const { health, isOnline, syncTick } = useShop()
+  const { health, isOnline, syncTick, isFeatureEnabled } = useShop()
+  const showCreator = isFeatureEnabled('show_creator_name')
   const navigate = useNavigate()
 
   const [sales, setSales] = useState<Sale[]>([])
@@ -146,6 +148,9 @@ export function SalesHistoryPage() {
                       >
                         {s.invoice_number}
                       </button>
+                      <div className="mt-0.5">
+                        <CreatorTag name={s.created_by_name} show={showCreator} />
+                      </div>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-500">{formatISTDateTime(s.sale_date)}</td>
                     <td className="px-4 py-3.5">

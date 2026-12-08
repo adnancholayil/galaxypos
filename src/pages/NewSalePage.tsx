@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react'
 import { apiGet, apiGetWithCache, apiPost, OfflineError } from '../lib/api'
+import { useAuth } from '../context/AuthContext'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -74,6 +75,7 @@ interface PersistedCartState {
 }
 
 export function NewSalePage() {
+  const { userName } = useAuth()
   const { health, isFeatureEnabled, isOnline, queuedBills, syncTick, triggerSyncRefresh, refreshQueueState, getSettingValue } =
     useShop()
   const { showToast } = useToast()
@@ -475,6 +477,7 @@ export function NewSalePage() {
       split_payments: splitPaymentsList,
       notes: notes.trim(),
       idempotency_key: idempotencyKey,
+      created_by_name: userName || undefined,
     }
 
     if (!isOnline) {
