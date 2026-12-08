@@ -192,6 +192,7 @@ import { BarcodeManagementPage } from '../pages/BarcodeManagementPage'
 import { SettingsPage } from '../pages/SettingsPage'
 import { HomeOrdersSection } from '../components/HomeOrdersSection'
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
+import { NewSalePage } from '../pages/NewSalePage'
 import { apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
 
 function wrap(ui: React.ReactElement) {
@@ -829,5 +830,45 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     expect(await screen.findByText('Discard New Product?')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Leave Page/i }))
     expect(await screen.findByText('Products Catalog Page')).toBeInTheDocument()
+  })
+
+  it('warns before leaving NewSalePage when bill has customer details or cart items', async () => {
+    clearSavedCart()
+    vi.mocked(apiGetWithCache).mockImplementation(async (key: string) => {
+      if (key === 'products') return { data: { products: mockProducts }, fromCache: false }
+      if (key === 'customers') return { data: { customers: [] }, fromCache: false }
+      return { data: {}, fromCache: false }
+    })
+    vi.mocked(apiGet).mockResolvedValue({ imeis: [] })
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <MemoryRouter initialEntries={['/pos']}>
+              <UnsavedChangesProvider>
+                <Routes>
+                  <Route path="/pos" element={<NewSalePage />} />
+                  <Route path="/" element={<div>Home App Menu</div>} />
+                </Routes>
+              </UnsavedChangesProvider>
+            </MemoryRouter>
+          </ConfirmProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+
+    const productBtn = await screen.findByText('Apple 20W USB-C Adapter')
+    fireEvent.click(productBtn)
+
+    fireEvent.click(screen.getByRole('button', { name: /go back/i }))
+    expect(await screen.findByText('Leave Billing Screen?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Stay Here/i }))
+    await waitFor(() => {
+      expect(screen.queryByText('Leave Billing Screen?')).not.toBeInTheDocument()
+    })
+    expect(screen.getByLabelText('Unit price for Apple 20W USB-C Adapter')).toBeInTheDocument()
+
+    clearSavedCart()
   })
 })

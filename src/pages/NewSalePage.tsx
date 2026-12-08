@@ -274,10 +274,11 @@ export function NewSalePage() {
       const target = products.find((p) => p.id === addId)
       if (target) {
         addProductToCart(target)
+        allowNavigation()
         navigate('/pos', { replace: true })
       }
     }
-  }, [searchParams, products, addProductToCart, navigate])
+  }, [searchParams, products, addProductToCart, navigate, allowNavigation])
 
   const filteredProducts = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase()

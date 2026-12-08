@@ -105,17 +105,32 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
     if (method === 'PATCH') {
       const b = await readJsonBody()
       const patch = {}
-      if (b.variant_name !== undefined) patch.variant_name = String(b.variant_name).trim()
-      if (b.quality_level !== undefined) patch.quality_level = b.quality_level
-      if (b.sku !== undefined) patch.sku = String(b.sku).trim()
+      if (b.variant_name !== undefined) {
+        const vName = String(b.variant_name).trim()
+        if (!vName) return sendJson(res, 400, { error: 'Variant name is required.' })
+        patch.variant_name = vName
+      }
+      if (b.quality_level !== undefined) {
+        patch.quality_level = ['basic', 'standard', 'premium'].includes(b.quality_level)
+          ? b.quality_level
+          : 'standard'
+      }
+      if (b.sku !== undefined) {
+        const vSku = String(b.sku).trim()
+        if (!vSku) return sendJson(res, 400, { error: 'Variant SKU is required.' })
+        patch.sku = vSku
+      }
       if (b.barcode !== undefined) patch.barcode = String(b.barcode).trim()
-      if (b.purchase_price !== undefined) patch.purchase_price = roundMoney(b.purchase_price)
-      if (b.selling_price !== undefined) patch.selling_price = roundMoney(b.selling_price)
+      if (b.purchase_price !== undefined) patch.purchase_price = Math.max(roundMoney(b.purchase_price), 0)
+      if (b.selling_price !== undefined) patch.selling_price = Math.max(roundMoney(b.selling_price), 0)
       if (b.quantity !== undefined) patch.quantity = Math.max(Math.floor(Number(b.quantity)), 0)
       if (b.min_stock_level !== undefined) patch.min_stock_level = Math.max(Math.floor(Number(b.min_stock_level)), 0)
       if (b.location_id !== undefined) patch.location_id = b.location_id || null
       if (b.supplier_id !== undefined) patch.supplier_id = b.supplier_id || null
       if (b.is_active !== undefined) patch.is_active = Boolean(b.is_active)
+      if (Object.keys(patch).length === 0) {
+        return sendJson(res, 400, { error: 'No variant fields provided to update.' })
+      }
 
       const { data, error } = await db
         .from('product_variants')
@@ -124,25 +139,30 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
         .eq('shop_id', shopId)
         .select()
         .maybeSingle()
-      if (error) throw error
+      if (error) {
+        if (error.code === '23505') return sendJson(res, 409, { error: 'Variant SKU or barcode already exists.' })
+        throw error
+      }
       if (!data) return sendJson(res, 404, { error: 'Variant not found' })
       await syncParentProductVariantStock(db, shopId, data.product_id)
       return sendJson(res, 200, { variant: data })
     }
     if (method === 'DELETE') {
-      const { data: existing } = await db
+      const { data: existing, error: exErr } = await db
         .from('product_variants')
         .select('id, product_id')
         .eq('id', varId)
         .eq('shop_id', shopId)
         .maybeSingle()
+      if (exErr) throw exErr
+      if (!existing) return sendJson(res, 404, { error: 'Variant not found' })
       const { error } = await db
         .from('product_variants')
         .update({ is_active: false })
         .eq('id', varId)
         .eq('shop_id', shopId)
       if (error) throw error
-      if (existing?.product_id) {
+      if (existing.product_id) {
         await syncParentProductVariantStock(db, shopId, existing.product_id)
       }
       return sendJson(res, 200, { archived: true })
@@ -215,12 +235,22 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
     if (method === 'PATCH') {
       const b = await readJsonBody()
       const patch = {}
+      if (b.imei_1 !== undefined) {
+        const nextImei = String(b.imei_1).trim()
+        if (!nextImei) return sendJson(res, 400, { error: 'Primary IMEI 1 is required.' })
+        patch.imei_1 = nextImei
+      }
       if (b.imei_2 !== undefined) patch.imei_2 = String(b.imei_2).trim()
       if (b.serial_number !== undefined) patch.serial_number = String(b.serial_number).trim()
       if (b.status !== undefined) patch.status = b.status
       if (b.location_id !== undefined) patch.location_id = b.location_id || null
+      if (b.purchase_price !== undefined) patch.purchase_price = Math.max(roundMoney(b.purchase_price), 0)
+      if (b.selling_price !== undefined) patch.selling_price = Math.max(roundMoney(b.selling_price), 0)
       if (b.warranty_months !== undefined) patch.warranty_months = Math.max(Math.floor(Number(b.warranty_months)), 0)
       if (b.notes !== undefined) patch.notes = String(b.notes).trim()
+      if (Object.keys(patch).length === 0) {
+        return sendJson(res, 400, { error: 'No IMEI fields provided to update.' })
+      }
 
       const { data, error } = await db
         .from('product_imeis')
@@ -229,13 +259,26 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
         .eq('shop_id', shopId)
         .select()
         .maybeSingle()
-      if (error) throw error
+      if (error) {
+        if (error.code === '23505') return sendJson(res, 409, { error: 'Duplicate IMEI 1 already registered.' })
+        throw error
+      }
       if (!data) return sendJson(res, 404, { error: 'IMEI record not found' })
       return sendJson(res, 200, { imei: data })
     }
     if (method === 'DELETE') {
-      const { error } = await db.from('product_imeis').delete().eq('id', imeiId).eq('shop_id', shopId)
-      if (error) throw error
+      const { data: removed, error } = await db
+        .from('product_imeis')
+        .delete()
+        .eq('id', imeiId)
+        .eq('shop_id', shopId)
+        .select('id')
+        .maybeSingle()
+      if (error) {
+        if (error.code === '23503') return sendJson(res, 409, { error: 'Cannot delete IMEI linked to a sale or purchase.' })
+        throw error
+      }
+      if (!removed) return sendJson(res, 404, { error: 'IMEI record not found' })
       return sendJson(res, 200, { deleted: true })
     }
   }
@@ -277,19 +320,29 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
   if (locMatch && method === 'PATCH') {
     const locId = locMatch[1]
     const b = await readJsonBody()
+    const patch = {
+      ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
+      ...(b.code !== undefined ? { code: String(b.code).trim() } : {}),
+      ...(b.description !== undefined ? { description: String(b.description).trim() } : {}),
+      ...(b.is_active !== undefined ? { is_active: Boolean(b.is_active) } : {}),
+    }
+    if (patch.name !== undefined && !patch.name) {
+      return sendJson(res, 400, { error: 'Location name is required.' })
+    }
+    if (Object.keys(patch).length === 0) {
+      return sendJson(res, 400, { error: 'No location fields provided to update.' })
+    }
     const { data, error } = await db
       .from('stock_locations')
-      .update({
-        ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
-        ...(b.code !== undefined ? { code: String(b.code).trim() } : {}),
-        ...(b.description !== undefined ? { description: String(b.description).trim() } : {}),
-        ...(b.is_active !== undefined ? { is_active: Boolean(b.is_active) } : {}),
-      })
+      .update(patch)
       .eq('id', locId)
       .eq('shop_id', shopId)
       .select()
       .maybeSingle()
-    if (error) throw error
+    if (error) {
+      if (error.code === '23505') return sendJson(res, 409, { error: 'Location name or code already exists.' })
+      throw error
+    }
     if (!data) return sendJson(res, 404, { error: 'Location not found' })
     return sendJson(res, 200, { location: data })
   }

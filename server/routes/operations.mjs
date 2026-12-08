@@ -49,6 +49,7 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
         .gt('warranty_months', 0),
     ])
 
+    if (custRes.error) throw custRes.error
     if (!custRes.data) return sendJson(res, 404, { error: 'Customer not found' })
     const sales = salesRes.data || []
     const saleIds = sales.map((s) => s.id)
@@ -108,12 +109,13 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
       const nextPaid = roundMoney(Number(p.paid_amount || 0) + payForThis)
       const nextStatus = nextPaid >= Number(p.total_amount || 0) ? 'paid' : 'partial'
 
-      await db
+      const { error: uErr } = await db
         .from('purchases')
         .update({ paid_amount: nextPaid, payment_status: nextStatus })
         .eq('id', p.id)
+      if (uErr) throw uErr
 
-      await db.from('payments').insert({
+      const { error: pErr } = await db.from('payments').insert({
         shop_id: shopId,
         reference_type: 'purchase',
         reference_id: p.id,
@@ -123,13 +125,14 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
         direction: 'out',
         notes: b.notes || `Supplier due payment (${p.invoice_number})`,
       })
+      if (pErr) throw pErr
 
       remaining = roundMoney(remaining - payForThis)
       appliedTotal = roundMoney(appliedTotal + payForThis)
     }
 
     if (appliedTotal === 0) {
-      await db.from('payments').insert({
+      const { error: pErr } = await db.from('payments').insert({
         shop_id: shopId,
         reference_type: 'purchase',
         reference_id: supplierId,
@@ -139,6 +142,7 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
         direction: 'out',
         notes: b.notes || 'Supplier advance/account payment',
       })
+      if (pErr) throw pErr
       appliedTotal = roundMoney(b.amount)
     }
 

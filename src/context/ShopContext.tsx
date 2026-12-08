@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiGetWithCache, apiPatch, apiPost, HttpError, setForbiddenHandler } from '../lib/api'
 import { useAuth } from './AuthContext'
 import { useToast } from './ToastContext'
@@ -272,22 +272,44 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     [settings]
   )
 
-  const features = getSettingValue<FeatureSettings & Record<string, unknown>>(
-    'features',
-    DEFAULT_FEATURE_SETTINGS as unknown as FeatureSettings & Record<string, unknown>
+  const features = useMemo(
+    () =>
+      getSettingValue<FeatureSettings & Record<string, unknown>>(
+        'features',
+        DEFAULT_FEATURE_SETTINGS as unknown as FeatureSettings & Record<string, unknown>
+      ),
+    [getSettingValue]
   )
-  const dashboardWidgets = getSettingValue<DashboardWidgetSettings & Record<string, unknown>>(
-    'dashboard_widgets',
-    DEFAULT_DASHBOARD_WIDGETS as unknown as DashboardWidgetSettings & Record<string, unknown>
+  const dashboardWidgets = useMemo(
+    () =>
+      getSettingValue<DashboardWidgetSettings & Record<string, unknown>>(
+        'dashboard_widgets',
+        DEFAULT_DASHBOARD_WIDGETS as unknown as DashboardWidgetSettings & Record<string, unknown>
+      ),
+    [getSettingValue]
   )
-  const productFields = getSettingValue<ProductFieldSettings & Record<string, unknown>>(
-    'product_fields',
-    DEFAULT_PRODUCT_FIELDS as unknown as ProductFieldSettings & Record<string, unknown>
+  const productFields = useMemo(
+    () =>
+      getSettingValue<ProductFieldSettings & Record<string, unknown>>(
+        'product_fields',
+        DEFAULT_PRODUCT_FIELDS as unknown as ProductFieldSettings & Record<string, unknown>
+      ),
+    [getSettingValue]
   )
-  const weeklyBackup = getSettingValue<WeeklyBackupSettings & Record<string, unknown>>(
-    'weekly_backup',
-    DEFAULT_WEEKLY_BACKUP as unknown as WeeklyBackupSettings & Record<string, unknown>
-  )
+  const weeklyBackup = useMemo<WeeklyBackupSettings>(() => {
+    const raw = getSettingValue<WeeklyBackupSettings & Record<string, unknown>>(
+      'weekly_backup',
+      DEFAULT_WEEKLY_BACKUP as unknown as WeeklyBackupSettings & Record<string, unknown>
+    )
+    return {
+      ...raw,
+      google_sheet_url:
+        String(raw.google_sheet_url || '').trim() || DEFAULT_WEEKLY_BACKUP.google_sheet_url,
+      apps_script_webhook_url:
+        String(raw.apps_script_webhook_url || '').trim() ||
+        DEFAULT_WEEKLY_BACKUP.apps_script_webhook_url,
+    }
+  }, [getSettingValue])
   const isFeatureEnabled = useCallback(
     (key: keyof FeatureSettings) => Boolean(features[key]),
     [features]

@@ -984,12 +984,20 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { category: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db
+        const { data: removed, error } = await db
           .from('product_categories')
           .delete()
           .eq('id', catId)
           .eq('shop_id', shopId)
-        if (error) throw error
+          .select('id')
+          .maybeSingle()
+        if (error) {
+          if (error.code === '23503') {
+            return sendJson(res, 409, { error: 'Cannot delete category linked to existing products.' })
+          }
+          throw error
+        }
+        if (!removed) return sendJson(res, 404, { error: 'Category not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -1055,13 +1063,13 @@ export async function handleApiRequest(req, res) {
             ram: String(b.ram || '').trim(),
             storage: String(b.storage || '').trim(),
             color: String(b.color || '').trim(),
-            purchase_price: roundMoney(b.purchase_price),
-            selling_price: roundMoney(b.selling_price),
+            purchase_price: Math.max(roundMoney(b.purchase_price), 0),
+            selling_price: Math.max(roundMoney(b.selling_price), 0),
             quantity: qty,
             min_stock_level: Math.max(Math.floor(Number(b.min_stock_level ?? 3)), 0),
             warranty_months: Math.max(Math.floor(Number(b.warranty_months ?? 0)), 0),
             warranty_notes: String(b.warranty_notes || '').trim(),
-            tax_rate: roundMoney(b.tax_rate),
+            tax_rate: Math.max(roundMoney(b.tax_rate), 0),
             description: String(b.description || '').trim(),
             image_url: String(b.image_url || '').trim(),
           })
@@ -1191,17 +1199,26 @@ export async function handleApiRequest(req, res) {
         for (const f of strFields) {
           if (b[f] !== undefined) patch[f] = String(b[f]).trim()
         }
+        if (patch.name !== undefined && !patch.name) {
+          return sendJson(res, 400, { error: 'Product name is required.' })
+        }
+        if (patch.sku !== undefined && !patch.sku) {
+          return sendJson(res, 400, { error: 'Product SKU is required.' })
+        }
         if (b.category_id !== undefined) patch.category_id = b.category_id || null
         if (b.supplier_id !== undefined) patch.supplier_id = b.supplier_id || null
         if (b.default_location_id !== undefined) patch.default_location_id = b.default_location_id || null
         if (b.has_variants !== undefined) patch.has_variants = Boolean(b.has_variants)
         if (b.barcode !== undefined) patch.barcode = String(b.barcode || '').trim() || null
-        if (b.purchase_price !== undefined) patch.purchase_price = roundMoney(b.purchase_price)
-        if (b.selling_price !== undefined) patch.selling_price = roundMoney(b.selling_price)
+        if (b.purchase_price !== undefined) patch.purchase_price = Math.max(roundMoney(b.purchase_price), 0)
+        if (b.selling_price !== undefined) patch.selling_price = Math.max(roundMoney(b.selling_price), 0)
         if (b.min_stock_level !== undefined) patch.min_stock_level = Math.max(Math.floor(Number(b.min_stock_level)), 0)
         if (b.warranty_months !== undefined) patch.warranty_months = Math.max(Math.floor(Number(b.warranty_months)), 0)
-        if (b.tax_rate !== undefined) patch.tax_rate = roundMoney(b.tax_rate)
+        if (b.tax_rate !== undefined) patch.tax_rate = Math.max(roundMoney(b.tax_rate), 0)
         if (b.is_active !== undefined) patch.is_active = Boolean(b.is_active)
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No product fields provided to update.' })
+        }
 
         const { data, error } = await db
           .from('products')
@@ -1220,17 +1237,27 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { product: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db.from('products').delete().eq('id', prodId).eq('shop_id', shopId)
+        const { data: removed, error } = await db
+          .from('products')
+          .delete()
+          .eq('id', prodId)
+          .eq('shop_id', shopId)
+          .select('id')
+          .maybeSingle()
         if (error) {
           // Preserve financial history if linked to sales/purchases by archiving
-          const { error: archErr } = await db
+          const { data: archivedRow, error: archErr } = await db
             .from('products')
             .update({ is_active: false })
             .eq('id', prodId)
             .eq('shop_id', shopId)
+            .select('id')
+            .maybeSingle()
           if (archErr) throw archErr
+          if (!archivedRow) return sendJson(res, 404, { error: 'Product not found' })
           return sendJson(res, 200, { archived: true })
         }
+        if (!removed) return sendJson(res, 404, { error: 'Product not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -1301,6 +1328,9 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        if (!Array.isArray(b.items) || b.items.length === 0) {
+          return sendJson(res, 400, { error: 'At least one item is required for sale.' })
+        }
         const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const { data, error } = await db.rpc('pos_create_sale', {
           p_shop_id: shopId,
@@ -1480,8 +1510,9 @@ export async function handleApiRequest(req, res) {
         .select('*')
         .eq('id', saleId)
         .eq('shop_id', shopId)
-        .single()
-      if (sErr || !sale) return sendJson(res, 404, { error: 'Sale not found' })
+        .maybeSingle()
+      if (sErr) throw sErr
+      if (!sale) return sendJson(res, 404, { error: 'Sale not found' })
 
       const nextPaid = roundMoney(Math.min(Number(sale.paid_amount || 0) + amount, Number(sale.total_amount)))
       const nextBalance = roundMoney(Math.max(Number(sale.total_amount) - nextPaid, 0))
@@ -1533,6 +1564,9 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        if (!Array.isArray(b.items) || b.items.length === 0) {
+          return sendJson(res, 400, { error: 'At least one product line item is required for purchase.' })
+        }
         const { data, error } = await db.rpc('pos_create_purchase', {
           p_shop_id: shopId,
           p_supplier_id: b.supplier_id || null,
@@ -1681,8 +1715,9 @@ export async function handleApiRequest(req, res) {
           .eq('id', purId)
           .eq('shop_id', shopId)
           .select()
-          .single()
+          .maybeSingle()
         if (uErr) throw uErr
+        if (!updated) return sendJson(res, 404, { error: 'Purchase not found' })
 
         const prevPaid = roundMoney(existing.paid_amount ?? 0)
         const deltaPaid = roundMoney(paid - prevPaid)
@@ -1702,6 +1737,15 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { purchase: updated })
       }
       if (method === 'DELETE') {
+        const { data: existingPur, error: exErr } = await db
+          .from('purchases')
+          .select('id')
+          .eq('id', purId)
+          .eq('shop_id', shopId)
+          .maybeSingle()
+        if (exErr) throw exErr
+        if (!existingPur) return sendJson(res, 404, { error: 'Purchase order not found' })
+
         const { data: items, error: itemsErr } = await db
           .from('purchase_items')
           .select('*')
@@ -1811,18 +1855,22 @@ export async function handleApiRequest(req, res) {
       const custId = custMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
-        if (b.name !== undefined && !String(b.name).trim()) {
+        const patch = {
+          ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
+          ...(b.phone !== undefined ? { phone: String(b.phone).trim() } : {}),
+          ...(b.email !== undefined ? { email: String(b.email).trim() } : {}),
+          ...(b.address !== undefined ? { address: String(b.address).trim() } : {}),
+          ...(b.notes !== undefined ? { notes: String(b.notes).trim() } : {}),
+        }
+        if (patch.name !== undefined && !patch.name) {
           return sendJson(res, 400, { error: 'Customer name is required.' })
+        }
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No customer fields provided to update.' })
         }
         const { data, error } = await db
           .from('customers')
-          .update({
-            ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
-            ...(b.phone !== undefined ? { phone: String(b.phone).trim() } : {}),
-            ...(b.email !== undefined ? { email: String(b.email).trim() } : {}),
-            ...(b.address !== undefined ? { address: String(b.address).trim() } : {}),
-            ...(b.notes !== undefined ? { notes: String(b.notes).trim() } : {}),
-          })
+          .update(patch)
           .eq('id', custId)
           .eq('shop_id', shopId)
           .select()
@@ -1832,8 +1880,20 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { customer: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db.from('customers').delete().eq('id', custId).eq('shop_id', shopId)
-        if (error) throw error
+        const { data: removed, error } = await db
+          .from('customers')
+          .delete()
+          .eq('id', custId)
+          .eq('shop_id', shopId)
+          .select('id')
+          .maybeSingle()
+        if (error) {
+          if (error.code === '23503') {
+            return sendJson(res, 409, { error: 'Cannot delete customer linked to existing invoices or repairs.' })
+          }
+          throw error
+        }
+        if (!removed) return sendJson(res, 404, { error: 'Customer not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -1912,13 +1972,20 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { supplier: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db.from('suppliers').delete().eq('id', supId).eq('shop_id', shopId)
+        const { data: removed, error } = await db
+          .from('suppliers')
+          .delete()
+          .eq('id', supId)
+          .eq('shop_id', shopId)
+          .select('id')
+          .maybeSingle()
         if (error) {
           if (error.code === '23503') {
             return sendJson(res, 409, { error: 'Cannot delete supplier linked to existing products or purchases.' })
           }
           throw error
         }
+        if (!removed) return sendJson(res, 404, { error: 'Supplier not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -1965,25 +2032,29 @@ export async function handleApiRequest(req, res) {
       const svcId = svcCatMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
-        if (b.name !== undefined && !String(b.name).trim()) {
+        const patch = {
+          ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
+          ...(b.category !== undefined ? { category: String(b.category).trim() } : {}),
+          ...(b.service_type !== undefined ? { service_type: String(b.service_type).trim() } : {}),
+          ...(b.quality_variant !== undefined ? { quality_variant: String(b.quality_variant).trim() } : {}),
+          ...(b.parts_cost !== undefined ? { parts_cost: Math.max(roundMoney(b.parts_cost), 0) } : {}),
+          ...(b.labour_cost !== undefined ? { labour_cost: Math.max(roundMoney(b.labour_cost), 0) } : {}),
+          ...(b.estimated_minutes !== undefined ? { estimated_minutes: Math.max(Math.floor(Number(b.estimated_minutes)), 0) } : {}),
+          ...(b.warranty_months !== undefined ? { warranty_months: Math.max(Math.floor(Number(b.warranty_months)), 0) } : {}),
+          ...(b.service_charge !== undefined ? { service_charge: Math.max(roundMoney(b.service_charge), 0) } : {}),
+          ...(b.estimated_cost !== undefined ? { estimated_cost: Math.max(roundMoney(b.estimated_cost), 0) } : {}),
+          ...(b.description !== undefined ? { description: String(b.description).trim() } : {}),
+          ...(b.is_active !== undefined ? { is_active: Boolean(b.is_active) } : {}),
+        }
+        if (patch.name !== undefined && !patch.name) {
           return sendJson(res, 400, { error: 'Service name is required.' })
+        }
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No service fields provided to update.' })
         }
         const { data, error } = await db
           .from('services')
-          .update({
-            ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
-            ...(b.category !== undefined ? { category: String(b.category).trim() } : {}),
-            ...(b.service_type !== undefined ? { service_type: String(b.service_type).trim() } : {}),
-            ...(b.quality_variant !== undefined ? { quality_variant: String(b.quality_variant).trim() } : {}),
-            ...(b.parts_cost !== undefined ? { parts_cost: roundMoney(b.parts_cost) } : {}),
-            ...(b.labour_cost !== undefined ? { labour_cost: roundMoney(b.labour_cost) } : {}),
-            ...(b.estimated_minutes !== undefined ? { estimated_minutes: Math.max(Math.floor(Number(b.estimated_minutes)), 0) } : {}),
-            ...(b.warranty_months !== undefined ? { warranty_months: Math.max(Math.floor(Number(b.warranty_months)), 0) } : {}),
-            ...(b.service_charge !== undefined ? { service_charge: roundMoney(b.service_charge) } : {}),
-            ...(b.estimated_cost !== undefined ? { estimated_cost: roundMoney(b.estimated_cost) } : {}),
-            ...(b.description !== undefined ? { description: String(b.description).trim() } : {}),
-            ...(b.is_active !== undefined ? { is_active: Boolean(b.is_active) } : {}),
-          })
+          .update(patch)
           .eq('id', svcId)
           .eq('shop_id', shopId)
           .select()
@@ -1993,8 +2064,20 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { service: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db.from('services').delete().eq('id', svcId).eq('shop_id', shopId)
-        if (error) throw error
+        const { data: removed, error } = await db
+          .from('services')
+          .delete()
+          .eq('id', svcId)
+          .eq('shop_id', shopId)
+          .select('id')
+          .maybeSingle()
+        if (error) {
+          if (error.code === '23503') {
+            return sendJson(res, 409, { error: 'Cannot delete service linked to repair jobs.' })
+          }
+          throw error
+        }
+        if (!removed) return sendJson(res, 404, { error: 'Service item not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -2019,6 +2102,9 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        if (!String(b.service_name || '').trim() && !String(b.mobile_model || '').trim()) {
+          return sendJson(res, 400, { error: 'Service name or mobile model is required.' })
+        }
         const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const charge = roundMoney(b.service_charge)
         const paid = b.payment_status === 'paid' ? charge : b.payment_status === 'pending' ? 0 : roundMoney(b.paid_amount)
@@ -2128,7 +2214,14 @@ export async function handleApiRequest(req, res) {
         if (b.paid_amount !== undefined) patch.paid_amount = roundMoney(b.paid_amount)
         if (b.parts_used !== undefined) patch.parts_used = b.parts_used
         if (b.estimated_delivery_at !== undefined) patch.estimated_delivery_at = b.estimated_delivery_at || null
-        if (b.delivery_status === 'delivered' || b.status === 'delivered') patch.delivered_at = new Date().toISOString()
+        if (b.delivery_status === 'delivered' || b.status === 'delivered') {
+          patch.delivered_at = new Date().toISOString()
+        } else if (b.delivery_status === 'pending') {
+          patch.delivered_at = null
+        }
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No repair job fields provided to update.' })
+        }
 
         const { data, error } = await db
           .from('service_records')
@@ -2172,6 +2265,15 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { job: data })
       }
       if (method === 'DELETE') {
+        const { data: existingJob, error: exErr } = await db
+          .from('service_records')
+          .select('id')
+          .eq('id', jobId)
+          .eq('shop_id', shopId)
+          .maybeSingle()
+        if (exErr) throw exErr
+        if (!existingJob) return sendJson(res, 404, { error: 'Repair job not found' })
+
         await db
           .from('payments')
           .delete()
@@ -2202,8 +2304,9 @@ export async function handleApiRequest(req, res) {
         const b = await readJsonBody(req)
         const title = String(b.title || '').trim()
         if (!title) return sendJson(res, 400, { error: 'Expense title is required.' })
-        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const amt = roundMoney(b.amount)
+        if (amt <= 0) return sendJson(res, 400, { error: 'Expense amount must be positive.' })
+        const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const { data, error } = await insertSingleWithCreatorFallback(
           db,
           'expenses',
@@ -2228,19 +2331,26 @@ export async function handleApiRequest(req, res) {
       const expId = expenseMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
-        if (b.title !== undefined && !String(b.title).trim()) {
+        const patch = {
+          ...(b.category !== undefined ? { category: String(b.category).trim() } : {}),
+          ...(b.title !== undefined ? { title: String(b.title).trim() } : {}),
+          ...(b.amount !== undefined ? { amount: roundMoney(b.amount) } : {}),
+          ...(b.payment_method !== undefined ? { payment_method: b.payment_method } : {}),
+          ...(b.expense_date !== undefined ? { expense_date: b.expense_date } : {}),
+          ...(b.notes !== undefined ? { notes: String(b.notes).trim() } : {}),
+        }
+        if (patch.title !== undefined && !patch.title) {
           return sendJson(res, 400, { error: 'Expense title is required.' })
+        }
+        if (patch.amount !== undefined && patch.amount <= 0) {
+          return sendJson(res, 400, { error: 'Expense amount must be positive.' })
+        }
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No expense fields provided to update.' })
         }
         const { data, error } = await db
           .from('expenses')
-          .update({
-            ...(b.category !== undefined ? { category: String(b.category).trim() } : {}),
-            ...(b.title !== undefined ? { title: String(b.title).trim() } : {}),
-            ...(b.amount !== undefined ? { amount: roundMoney(b.amount) } : {}),
-            ...(b.payment_method !== undefined ? { payment_method: b.payment_method } : {}),
-            ...(b.expense_date !== undefined ? { expense_date: b.expense_date } : {}),
-            ...(b.notes !== undefined ? { notes: String(b.notes).trim() } : {}),
-          })
+          .update(patch)
           .eq('id', expId)
           .eq('shop_id', shopId)
           .select()
@@ -2250,8 +2360,15 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { expense: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db.from('expenses').delete().eq('id', expId).eq('shop_id', shopId)
+        const { data: removed, error } = await db
+          .from('expenses')
+          .delete()
+          .eq('id', expId)
+          .eq('shop_id', shopId)
+          .select('id')
+          .maybeSingle()
         if (error) throw error
+        if (!removed) return sendJson(res, 404, { error: 'Expense not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -2314,6 +2431,9 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        if (!Array.isArray(b.items) || b.items.length === 0) {
+          return sendJson(res, 400, { error: 'At least one returned item is required.' })
+        }
         const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const { data, error } = await db.rpc('pos_create_return', {
           p_shop_id: shopId,
@@ -2347,6 +2467,14 @@ export async function handleApiRequest(req, res) {
       }
       if (method === 'POST') {
         const b = await readJsonBody(req)
+        if (
+          !Array.isArray(b.returned_items) ||
+          b.returned_items.length === 0 ||
+          !Array.isArray(b.replacement_items) ||
+          b.replacement_items.length === 0
+        ) {
+          return sendJson(res, 400, { error: 'Both returned and replacement items are required for exchange.' })
+        }
         const actorName = resolveActorName(req, userData.user, b.created_by_name)
         const { data, error } = await db.rpc('pos_create_exchange', {
           p_shop_id: shopId,
@@ -2912,8 +3040,15 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { order: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db.from('shop_orders').delete().eq('id', orderId).eq('shop_id', shopId)
+        const { data: removed, error } = await db
+          .from('shop_orders')
+          .delete()
+          .eq('id', orderId)
+          .eq('shop_id', shopId)
+          .select('id')
+          .maybeSingle()
         if (error) throw error
+        if (!removed) return sendJson(res, 404, { error: 'Order not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }
@@ -3008,6 +3143,9 @@ export async function handleApiRequest(req, res) {
         }
         if (b.parent_brand !== undefined) patch.parent_brand = String(b.parent_brand || '').trim()
         if (b.is_active !== undefined) patch.is_active = Boolean(b.is_active)
+        if (Object.keys(patch).length <= 1) {
+          return sendJson(res, 400, { error: 'No option fields provided to update.' })
+        }
         const { data, error } = await db
           .from('catalog_options')
           .update(patch)
@@ -3023,8 +3161,15 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { option: data })
       }
       if (method === 'DELETE') {
-        const { error } = await db.from('catalog_options').delete().eq('id', optId).eq('shop_id', shopId)
+        const { data: removed, error } = await db
+          .from('catalog_options')
+          .delete()
+          .eq('id', optId)
+          .eq('shop_id', shopId)
+          .select('id')
+          .maybeSingle()
         if (error) throw error
+        if (!removed) return sendJson(res, 404, { error: 'Option not found' })
         return sendJson(res, 200, { deleted: true })
       }
     }

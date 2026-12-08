@@ -1,8 +1,11 @@
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import { handleApiRequest } from './router.mjs'
+import { handleInventoryRoutes } from './routes/inventory.mjs'
+import { handleOperationsRoutes } from './routes/operations.mjs'
 import { getServerConfig } from './env.mjs'
 import vercelHandler, { normalizeVercelRequestUrl } from '../api/[...path].mjs'
 import { parseCsvText, parseXlsxBuffer, rowsToCsvText, rowsToXlsxBuffer, sheetsToXlsxBuffer } from './lib/xlsx.mjs'
@@ -358,5 +361,135 @@ describe('Server Data Access Layer & Security Checks', () => {
     else delete process.env.SUPABASE_URL
     if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
     else delete process.env.SUPABASE_SERVICE_ROLE_KEY
+  })
+
+  it('serves live HTTP API routes cleanly and enforces CRON_SECRET on /api/cron/weekly-backup', async () => {
+    const prevUrl = process.env.SUPABASE_URL
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    const prevCron = process.env.CRON_SECRET
+    process.env.SUPABASE_URL = 'https://eqvcnszbasonmnyybgls.supabase.co'
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'dummy-server-key-for-http-check'
+    process.env.CRON_SECRET = 'top-secret-cron-token'
+
+    const server = http.createServer((req, res) => {
+      handleApiRequest(req, res)
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const addr = server.address()
+      const base = `http://127.0.0.1:${addr.port}`
+
+      const cronBad = await fetch(`${base}/api/cron/weekly-backup`, {
+        headers: { Authorization: 'Bearer wrong-token' },
+      })
+      expect(cronBad.status).toBe(401)
+      const cronBadBody = await cronBad.json()
+      expect(cronBadBody.error).toMatch(/Unauthorized cron/i)
+
+      const ordersUnauth = await fetch(`${base}/api/orders`)
+      expect(ordersUnauth.status).toBe(401)
+
+      process.env.SUPABASE_SERVICE_ROLE_KEY = ''
+      const healthRes = await fetch(`${base}/api/health`)
+      expect(healthRes.status).toBe(200)
+      const healthJson = await healthRes.json()
+      expect(healthJson.configured).toBe(false)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+      if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl
+      else delete process.env.SUPABASE_URL
+      if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
+      else delete process.env.SUPABASE_SERVICE_ROLE_KEY
+      if (prevCron !== undefined) process.env.CRON_SECRET = prevCron
+      else delete process.env.CRON_SECRET
+    }
+  })
+
+  it('validates CRUD inputs and returns clean 400/404 responses across inventory and operations routes', async () => {
+    const createEmptyDbMock = () => {
+      const makeChain = () => {
+        const result = { data: null, error: null }
+        const chain = {
+          select: () => chain,
+          insert: () => chain,
+          update: () => chain,
+          delete: () => chain,
+          eq: () => chain,
+          in: () => chain,
+          gt: () => chain,
+          order: () => chain,
+          limit: () => chain,
+          maybeSingle: async () => result,
+          single: async () => result,
+          then: (resolve, reject) => Promise.resolve({ data: [], error: null }).then(resolve, reject),
+        }
+        return chain
+      }
+      return {
+        from: () => makeChain(),
+        rpc: async () => ({ data: null, error: null }),
+      }
+    }
+
+    const callHandler = async (handler, method, urlPath, bodyObj = {}) => {
+      let status = 0
+      let raw = ''
+      const res = {
+        writeHead(code) {
+          status = code
+        },
+        end(chunk) {
+          raw = chunk || ''
+        },
+      }
+      await handler({
+        db: createEmptyDbMock(),
+        shopId: '11111111-1111-1111-1111-111111111111',
+        pathname: urlPath,
+        method,
+        url: new URL(`http://localhost${urlPath}`),
+        readJsonBody: async () => bodyObj,
+        res,
+      })
+      return { status, data: raw ? JSON.parse(raw) : null }
+    }
+
+    const emptyPatchVar = await callHandler(
+      handleInventoryRoutes,
+      'PATCH',
+      '/api/variants/22222222-2222-2222-2222-222222222222',
+      {}
+    )
+    expect(emptyPatchVar.status).toBe(400)
+
+    const delMissingVar = await callHandler(
+      handleInventoryRoutes,
+      'DELETE',
+      '/api/variants/22222222-2222-2222-2222-222222222222'
+    )
+    expect(delMissingVar.status).toBe(404)
+
+    const delMissingImei = await callHandler(
+      handleInventoryRoutes,
+      'DELETE',
+      '/api/imeis/33333333-3333-3333-3333-333333333333'
+    )
+    expect(delMissingImei.status).toBe(404)
+
+    const emptyLocName = await callHandler(
+      handleInventoryRoutes,
+      'PATCH',
+      '/api/locations/44444444-4444-4444-4444-444444444444',
+      { name: '   ' }
+    )
+    expect(emptyLocName.status).toBe(400)
+
+    const missingCustLedger = await callHandler(
+      handleOperationsRoutes,
+      'GET',
+      '/api/customers/55555555-5555-5555-5555-555555555555/ledger'
+    )
+    expect(missingCustLedger.status).toBe(404)
   })
 })

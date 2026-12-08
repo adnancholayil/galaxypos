@@ -569,8 +569,11 @@ export function SettingsPage() {
         settingsUpdates: {
           weekly_backup: {
             ...localWeeklyBackup,
-            google_sheet_url: localWeeklyBackup.google_sheet_url.trim(),
-            apps_script_webhook_url: localWeeklyBackup.apps_script_webhook_url.trim(),
+            google_sheet_url:
+              localWeeklyBackup.google_sheet_url.trim() || DEFAULT_WEEKLY_BACKUP.google_sheet_url,
+            apps_script_webhook_url:
+              localWeeklyBackup.apps_script_webhook_url.trim() ||
+              DEFAULT_WEEKLY_BACKUP.apps_script_webhook_url,
           },
         },
       })

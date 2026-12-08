@@ -38,9 +38,7 @@ function DataRouterBlocker({ registry }: { registry: UnsavedChangesRegistry }) {
   const promptingRef = useRef(false)
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
-    const currentKey = `${currentLocation.pathname}${currentLocation.search}`
-    const nextKey = `${nextLocation.pathname}${nextLocation.search}`
-    if (currentKey === nextKey) return false
+    if (currentLocation.pathname === nextLocation.pathname) return false
     return registry.shouldBlock()
   })
 
