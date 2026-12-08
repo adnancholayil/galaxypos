@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Plus, Save, Search, ShoppingBag, Trash2 } from 'lucide-react'
-import { apiDelete, apiGet, apiPost } from '../lib/api'
+import { Edit3, Eye, Plus, Save, Search, ShoppingBag, Trash2 } from 'lucide-react'
+import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, generateIdempotencyKey, roundMoney } from '../lib/format'
-import type { Product, Purchase, PurchasePaymentMethod, Supplier } from '../types/database'
+import type { Product, Purchase, PurchaseItem, PurchasePaymentMethod, Supplier } from '../types/database'
 import {
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -55,6 +56,11 @@ export function PurchasesPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [viewPurchase, setViewPurchase] = useState<{ purchase: Purchase; items: PurchaseItem[] } | null>(null)
+  const [editPurchase, setEditPurchase] = useState<Purchase | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [page, setPage] = useState(1)
+  const pageSize = 20
 
   const loadData = useCallback(async () => {
     if (!health.ok) {
@@ -70,10 +76,12 @@ export function PurchasesPage() {
       setPurchases(purRes.purchases || [])
       setSuppliers(supRes.suppliers || [])
       setProducts(prodRes.products || [])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load purchases', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok])
+  }, [health.ok, showToast])
 
   useEffect(() => {
     loadData()
@@ -90,6 +98,52 @@ export function PurchasesPage() {
       )
     })
   }, [purchases, search, statusFilter])
+
+  useEffect(() => {
+    setPage(1)
+  }, [search, statusFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const paginated = useMemo(
+    () => filtered.slice((page - 1) * pageSize, page * pageSize),
+    [filtered, page]
+  )
+
+  const openViewPurchase = async (p: Purchase) => {
+    try {
+      const res = await apiGet<{ purchase: Purchase; items: PurchaseItem[] }>(`/api/purchases/${p.id}`)
+      setViewPurchase(res)
+    } catch (err) {
+      setViewPurchase({ purchase: p, items: p.purchase_items || [] })
+      showToast(err instanceof Error ? err.message : 'Showing summary details', 'info')
+    }
+  }
+
+  const handleSaveEditPurchase = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editPurchase || savingEdit) return
+    setSavingEdit(true)
+    try {
+      await apiPatch(`/api/purchases/${editPurchase.id}`, {
+        supplier_id: editPurchase.supplier_id || null,
+        invoice_number: editPurchase.invoice_number,
+        discount: editPurchase.discount,
+        additional_charges: editPurchase.additional_charges,
+        paid_amount: editPurchase.paid_amount,
+        payment_status: editPurchase.payment_status,
+        payment_method: editPurchase.payment_method,
+        notes: editPurchase.notes,
+      })
+      showToast('Purchase order updated cleanly.', 'success')
+      setEditPurchase(null)
+      triggerSyncRefresh()
+      await loadData()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Update failed', 'error')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
 
   const totals = useMemo(() => {
     const sub = lines.reduce((sum, l) => {
@@ -235,7 +289,43 @@ export function PurchasesPage() {
         />
       ) : (
         <PixelCard className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="divide-y divide-[var(--pixel-border)] sm:hidden">
+            {paginated.map((p) => (
+              <div
+                key={p.id}
+                onClick={() => openViewPurchase(p)}
+                className="p-3.5 space-y-2 cursor-pointer hover:bg-[var(--pixel-surface-container)]/40"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-sm text-[var(--pixel-text)]">{p.invoice_number}</p>
+                    <p className="text-xs text-[var(--pixel-text-muted)]">
+                      {p.supplier_name || 'Direct'} • {formatISTDateTime(p.purchase_date)}
+                    </p>
+                  </div>
+                  <PixelBadge tone={p.payment_status === 'paid' ? 'green' : p.payment_status === 'partial' ? 'amber' : 'red'}>
+                    {p.payment_status}
+                  </PixelBadge>
+                </div>
+                <div className="flex items-center justify-between pt-0.5">
+                  <span className="font-bold text-sm">{formatINR(p.total_amount)}</span>
+                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    <button type="button" onClick={() => openViewPurchase(p)} className="rounded-full p-2 text-[var(--pixel-text-muted)]" title="View Purchase">
+                      <Eye className="h-4 w-4" />
+                    </button>
+                    <button type="button" onClick={() => setEditPurchase({ ...p })} className="rounded-full p-2 text-[#0b57d0]" title="Edit Purchase">
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                    <button type="button" onClick={() => setDeleteTarget(p)} className="rounded-full p-2 text-rose-600" title="Delete Purchase">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden overflow-x-auto sm:block">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-100 bg-slate-50/70 text-xs uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-800/40">
                 <tr>
@@ -248,7 +338,7 @@ export function PurchasesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filtered.map((p) => (
+                {paginated.map((p) => (
                   <tr key={p.id}>
                     <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-white">{p.invoice_number}</td>
                     <td className="px-4 py-3.5 text-slate-700 dark:text-slate-200">{p.supplier_name || 'Direct'}</td>
@@ -259,7 +349,23 @@ export function PurchasesPage() {
                       </PixelBadge>
                     </td>
                     <td className="px-4 py-3.5 text-right font-bold">{formatINR(p.total_amount)}</td>
-                    <td className="px-4 py-3.5 text-right">
+                    <td className="px-4 py-3.5 text-right space-x-1">
+                      <button
+                        type="button"
+                        onClick={() => openViewPurchase(p)}
+                        className="rounded-full p-2 text-[var(--pixel-text-muted)] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+                        title="View Purchase"
+                      >
+                        <Eye className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditPurchase({ ...p })}
+                        className="rounded-full p-2 text-[#0b57d0] hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer"
+                        title="Edit Purchase"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(p)}
@@ -274,6 +380,7 @@ export function PurchasesPage() {
               </tbody>
             </table>
           </div>
+          <PaginationBar page={page} totalPages={totalPages} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
         </PixelCard>
       )}
 
@@ -498,6 +605,76 @@ export function PurchasesPage() {
             <PixelButton type="submit">Save Supplier</PixelButton>
           </div>
         </form>
+      </PixelModal>
+
+      <PixelModal open={Boolean(viewPurchase)} onClose={() => setViewPurchase(null)} title={`Purchase: ${viewPurchase?.purchase.invoice_number || ''}`} subtitle={viewPurchase ? `${viewPurchase.purchase.supplier_name || 'Direct'} • ${formatISTDateTime(viewPurchase.purchase.purchase_date)}` : ''}>
+        {viewPurchase && (
+          <div className="space-y-3 text-sm">
+            <div className="divide-y divide-[var(--pixel-border)] rounded-2xl border border-[var(--pixel-border)]">
+              {viewPurchase.items.map((it) => (
+                <div key={it.id} className="flex items-center justify-between p-3 text-xs">
+                  <div>
+                    <p className="font-bold text-[var(--pixel-text)]">{it.product_name} {it.variant_name ? `(${it.variant_name})` : ''}</p>
+                    <p className="text-[var(--pixel-text-muted)]">{it.quantity} × {formatINR(it.unit_cost)}</p>
+                  </div>
+                  <span className="font-bold">{formatINR(it.line_total)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1 rounded-2xl bg-[var(--pixel-surface-container)] p-3 text-xs">
+              <div className="flex justify-between"><span>Subtotal</span><span>{formatINR(viewPurchase.purchase.subtotal)}</span></div>
+              <div className="flex justify-between"><span>Discount</span><span>- {formatINR(viewPurchase.purchase.discount)}</span></div>
+              <div className="flex justify-between"><span>Extra Charges</span><span>+ {formatINR(viewPurchase.purchase.additional_charges)}</span></div>
+              <div className="flex justify-between font-bold text-sm border-t border-[var(--pixel-border)] pt-1.5"><span>Total</span><span>{formatINR(viewPurchase.purchase.total_amount)}</span></div>
+              <div className="flex justify-between"><span>Paid ({viewPurchase.purchase.payment_method})</span><span>{formatINR(viewPurchase.purchase.paid_amount)}</span></div>
+            </div>
+            {viewPurchase.purchase.notes && <p className="text-xs text-[var(--pixel-text-muted)]">Notes: {viewPurchase.purchase.notes}</p>}
+            <div className="flex justify-end gap-2">
+              <PixelButton size="sm" variant="tonal" onClick={() => { setEditPurchase({ ...viewPurchase.purchase }); setViewPurchase(null) }}>
+                <Edit3 className="h-3.5 w-3.5" /> Edit Purchase
+              </PixelButton>
+              <PixelButton size="sm" variant="secondary" onClick={() => setViewPurchase(null)}>Close</PixelButton>
+            </div>
+          </div>
+        )}
+      </PixelModal>
+
+      <PixelModal open={Boolean(editPurchase)} onClose={() => setEditPurchase(null)} title={`Edit Purchase: ${editPurchase?.invoice_number || ''}`}>
+        {editPurchase && (
+          <form onSubmit={handleSaveEditPurchase} className="space-y-3">
+            <PixelSelect label="Supplier" value={editPurchase.supplier_id || ''} onChange={(e) => setEditPurchase({ ...editPurchase, supplier_id: e.target.value || null })}>
+              <option value="">Direct / None</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </PixelSelect>
+            <PixelInput label="Invoice Number *" value={editPurchase.invoice_number} onChange={(e) => setEditPurchase({ ...editPurchase, invoice_number: e.target.value })} required />
+            <div className="grid grid-cols-3 gap-2.5">
+              <PixelInput label="Discount (₹)" type="number" step="0.01" value={String(editPurchase.discount)} onChange={(e) => setEditPurchase({ ...editPurchase, discount: Number(e.target.value || 0) })} />
+              <PixelInput label="Charges (₹)" type="number" step="0.01" value={String(editPurchase.additional_charges)} onChange={(e) => setEditPurchase({ ...editPurchase, additional_charges: Number(e.target.value || 0) })} />
+              <PixelInput label="Paid (₹)" type="number" step="0.01" value={String(editPurchase.paid_amount)} onChange={(e) => setEditPurchase({ ...editPurchase, paid_amount: Number(e.target.value || 0) })} />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <PixelSelect label="Status" value={editPurchase.payment_status} onChange={(e) => setEditPurchase({ ...editPurchase, payment_status: e.target.value as 'paid' | 'partial' | 'unpaid' })}>
+                <option value="paid">Paid</option>
+                <option value="partial">Partial</option>
+                <option value="unpaid">Unpaid</option>
+              </PixelSelect>
+              <PixelSelect label="Method" value={editPurchase.payment_method} onChange={(e) => setEditPurchase({ ...editPurchase, payment_method: e.target.value as PurchasePaymentMethod })}>
+                <option value="bank_transfer">Bank Transfer</option>
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="card">Card</option>
+                <option value="credit">Credit</option>
+              </PixelSelect>
+            </div>
+            <PixelTextarea label="Notes" rows={2} value={editPurchase.notes || ''} onChange={(e) => setEditPurchase({ ...editPurchase, notes: e.target.value })} />
+            <div className="flex justify-end gap-2">
+              <PixelButton type="button" variant="secondary" onClick={() => setEditPurchase(null)}>Cancel</PixelButton>
+              <PixelButton type="submit" loading={savingEdit}>Save Changes</PixelButton>
+            </div>
+          </form>
+        )}
       </PixelModal>
 
       <PixelModal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Purchase">

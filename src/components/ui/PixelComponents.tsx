@@ -1,6 +1,6 @@
-import React from 'react'
+import React, { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, ChevronRight, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 
 export function PixelCard({
   children,
@@ -97,7 +97,7 @@ export const PixelInput = React.forwardRef<HTMLInputElement, InputProps>(
           <input
             ref={ref}
             id={inputId}
-            className={`h-10 w-full rounded-xl border bg-[var(--pixel-surface)] px-3 text-sm font-normal text-[var(--pixel-text)] placeholder:text-slate-400 transition-colors focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${
+            className={`h-10 w-full rounded-xl border bg-[var(--pixel-surface)] px-3 text-base sm:text-sm font-normal text-[var(--pixel-text)] placeholder:text-slate-400 transition-colors focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${
               leftIcon ? 'pl-9' : ''
             } ${rightElement ? 'pr-10' : ''} ${
               error
@@ -135,7 +135,7 @@ export function PixelSelect({ label, error, className = '', id, children, ...res
       )}
       <select
         id={selectId}
-        className={`h-10 w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] px-3 text-sm font-normal text-[var(--pixel-text)] focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${className}`}
+        className={`h-10 w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] px-3 text-base sm:text-sm font-normal text-[var(--pixel-text)] focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${className}`}
         {...rest}
       >
         {children}
@@ -163,7 +163,7 @@ export function PixelTextarea({ label, className = '', id, ...rest }: TextareaPr
       )}
       <textarea
         id={areaId}
-        className={`w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] p-3 text-sm font-normal text-[var(--pixel-text)] placeholder:text-slate-400 focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 ${className}`}
+        className={`w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] p-3 text-base sm:text-sm font-normal text-[var(--pixel-text)] placeholder:text-slate-400 focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 ${className}`}
         {...rest}
       />
     </div>
@@ -257,11 +257,7 @@ export function PageHeader({
   const navigate = useNavigate()
 
   const handleBack = () => {
-    if (window.history.state && typeof window.history.state.idx === 'number' && window.history.state.idx > 0) {
-      navigate(-1)
-    } else {
-      navigate(backTo)
-    }
+    navigate(backTo || '/')
   }
 
   return (
@@ -412,6 +408,163 @@ export function PaginationBar({
           Next
         </PixelButton>
       </div>
+    </div>
+  )
+}
+
+export interface SearchableOption {
+  value: string
+  label: string
+  sublabel?: string
+}
+
+/**
+ * Mobile-friendly searchable bottom-sheet / modal picker for Categories, Brands,
+ * Models, Suppliers, and Customers so long dropdowns never zoom or clip.
+ */
+export function SearchableSelect({
+  label,
+  value,
+  options,
+  placeholder = 'Select an option',
+  searchPlaceholder = 'Search options…',
+  onChange,
+  onAddNew,
+  addNewLabel = '+ Add New',
+  allowCustom = false,
+}: {
+  label?: string
+  value: string
+  options: SearchableOption[]
+  placeholder?: string
+  searchPlaceholder?: string
+  onChange: (value: string) => void
+  onAddNew?: () => void
+  addNewLabel?: string
+  allowCustom?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+
+  const selected = useMemo(
+    () => options.find((opt) => opt.value === value),
+    [options, value]
+  )
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        (opt.sublabel && opt.sublabel.toLowerCase().includes(q))
+    )
+  }, [options, query])
+
+  return (
+    <div className="w-full space-y-1.5">
+      {label && (
+        <label className="block text-[11px] font-medium text-[var(--pixel-text-muted)]">
+          {label}
+        </label>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          setQuery('')
+          setOpen(true)
+        }}
+        className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] px-3 text-left text-base sm:text-sm font-normal text-[var(--pixel-text)] hover:border-[#0b57d0]/60 focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 cursor-pointer"
+      >
+        <span className={`truncate ${selected || value ? '' : 'text-slate-400'}`}>
+          {selected?.label || value || placeholder}
+        </span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-[var(--pixel-text-muted)]" />
+      </button>
+
+      <PixelModal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={label || placeholder}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <PixelInput
+              autoFocus
+              placeholder={searchPlaceholder}
+              leftIcon={<Search className="h-4 w-4" />}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {onAddNew && (
+              <PixelButton
+                type="button"
+                size="sm"
+                variant="tonal"
+                className="shrink-0"
+                onClick={() => {
+                  setOpen(false)
+                  onAddNew()
+                }}
+              >
+                {addNewLabel}
+              </PixelButton>
+            )}
+          </div>
+
+          <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+            {filtered.map((opt) => {
+              const active = opt.value === value
+              return (
+                <button
+                  key={`${opt.value}-${opt.label}`}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value)
+                    setOpen(false)
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#d3e3fd] text-[#041e49] font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff]'
+                      : 'hover:bg-[var(--pixel-surface-container)] text-[var(--pixel-text)]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{opt.label}</p>
+                    {opt.sublabel && (
+                      <p className="truncate text-[11px] text-[var(--pixel-text-muted)]">
+                        {opt.sublabel}
+                      </p>
+                    )}
+                  </div>
+                  {active && <Check className="h-4 w-4 shrink-0" />}
+                </button>
+              )
+            })}
+
+            {filtered.length === 0 && !allowCustom && (
+              <p className="py-6 text-center text-xs text-[var(--pixel-text-muted)]">
+                No matching options found.
+              </p>
+            )}
+
+            {allowCustom && query.trim() && !filtered.some((f) => f.label.toLowerCase() === query.trim().toLowerCase()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(query.trim())
+                  setOpen(false)
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-dashed border-[#0b57d0]/50 px-3 py-2.5 text-left text-sm font-medium text-[#0b57d0] dark:text-[#a8c7fa] cursor-pointer"
+              >
+                <span>Use &ldquo;{query.trim()}&rdquo;</span>
+                <span className="text-xs">Custom</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </PixelModal>
     </div>
   )
 }

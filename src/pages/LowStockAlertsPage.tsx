@@ -3,12 +3,14 @@ import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, ShoppingBag, SlidersHorizontal } from 'lucide-react'
 import { apiGet } from '../lib/api'
 import { useShop } from '../context/ShopContext'
+import { useToast } from '../context/ToastContext'
 import { formatINR } from '../lib/format'
 import type { Product } from '../types/database'
 import { EmptyState, PageHeader, PixelBadge, PixelButton, PixelCard } from '../components/ui/PixelComponents'
 
 export function LowStockAlertsPage() {
   const { health, syncTick } = useShop()
+  const { showToast } = useToast()
   const navigate = useNavigate()
   const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(true)
@@ -24,10 +26,12 @@ export function LowStockAlertsPage() {
         .filter((p) => p.quantity <= p.min_stock_level)
         .sort((a, b) => a.quantity - b.quantity)
       setProducts(low)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load low stock alerts', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok])
+  }, [health.ok, showToast])
 
   useEffect(() => {
     loadLowStock()

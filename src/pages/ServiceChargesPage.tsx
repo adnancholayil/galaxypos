@@ -9,6 +9,7 @@ import type { PaymentMethod, Product, RepairJobStatus, ServiceCatalogItem, Servi
 import {
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -24,6 +25,13 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
   const navigate = useNavigate()
 
   const [tab, setTab] = useState<'records' | 'catalog'>(defaultTab)
+  useEffect(() => {
+    setTab(defaultTab)
+  }, [defaultTab])
+  const [rateSearch, setRateSearch] = useState('')
+  const [rateCategoryFilter, setRateCategoryFilter] = useState('all')
+  const [page, setPage] = useState(1)
+  const pageSize = 25
   const [catalog, setCatalog] = useState<ServiceCatalogItem[]>([])
   const [records, setRecords] = useState<ServiceRecord[]>([])
   const [products, setProducts] = useState<Product[]>([])
@@ -100,16 +108,18 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
       setCatalog(catRes.services || [])
       setRecords(recRes.jobs || [])
       setProducts(prodRes.products || [])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load service records', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok, startDate, endDate])
+  }, [health.ok, startDate, endDate, showToast])
 
   useEffect(() => {
     loadData()
   }, [loadData, syncTick])
 
-  const openRepairModal = (rec?: ServiceRecord) => {
+  const openRepairModal = (rec?: ServiceRecord, presetSvc?: ServiceCatalogItem) => {
     if (rec) {
       setEditingRecord(rec)
       setSelectedServiceId(rec.service_id || '')
@@ -134,8 +144,8 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
       setDeliveryStatus(rec.delivery_status || 'pending')
     } else {
       setEditingRecord(null)
-      setSelectedServiceId('')
-      setServiceName('')
+      setSelectedServiceId(presetSvc?.id || '')
+      setServiceName(presetSvc?.name || '')
       setDeviceBrand('')
       setMobileModel('')
       setImeiNumber('')
@@ -147,8 +157,14 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
       setEstimatedDeliveryAt('')
       setPartsUsed([])
       setTechnicianNotes('')
-      setServiceCharge('0')
-      setEstimatedCost('0')
+      setServiceCharge(String(presetSvc?.service_charge ?? 0))
+      setEstimatedCost(
+        String(
+          presetSvc
+            ? (Number(presetSvc.parts_cost || 0) + Number(presetSvc.labour_cost || 0) || presetSvc.estimated_cost || 0)
+            : 0
+        )
+      )
       setPaymentStatus('pending')
       setPaidAmount('0')
       setPaymentMethod('cash')
@@ -253,6 +269,8 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
     try {
       const pCost = Math.max(Number(catPartsCost || 0), 0)
       const lCost = Math.max(Number(catLabourCost || 0), 0)
+      const manualEst = Math.max(Number(catCost || 0), 0)
+      const computedCost = manualEst > 0 ? manualEst : pCost + lCost
       const payload = {
         name: catName.trim(),
         category: catCategory.trim() || 'General Repair',
@@ -263,7 +281,7 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
         estimated_minutes: Math.max(Math.floor(Number(catMinutes || 60)), 0),
         warranty_months: Math.max(Math.floor(Number(catWarranty || 0)), 0),
         service_charge: Math.max(Number(catCharge || 0), 0),
-        estimated_cost: Math.max(Number(catCost || pCost), 0),
+        estimated_cost: computedCost,
         description: catDesc.trim(),
         is_active: catActive,
       }
@@ -306,6 +324,19 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
     const q = search.trim().toLowerCase()
     if (!q) return true
     return [r.job_number, r.service_name, r.mobile_model, r.device_brand, r.customer_name, r.customer_phone, r.imei_number]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q))
+  })
+
+  const totalRecordPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize))
+  const paginatedRecords = filteredRecords.slice((page - 1) * pageSize, page * pageSize)
+
+  const rateCategories = Array.from(new Set(catalog.map((c) => c.category).filter(Boolean))).sort()
+  const filteredCatalog = catalog.filter((svc) => {
+    if (rateCategoryFilter !== 'all' && svc.category !== rateCategoryFilter) return false
+    const q = rateSearch.trim().toLowerCase()
+    if (!q) return true
+    return [svc.name, svc.category, svc.quality_variant, svc.service_type, svc.description]
       .filter(Boolean)
       .some((v) => String(v).toLowerCase().includes(q))
   })
@@ -394,7 +425,7 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
             <PixelCard className="overflow-hidden">
               {/* Mobile Repair Cards */}
               <div className="divide-y divide-[var(--pixel-border)] sm:hidden">
-                {filteredRecords.map((r) => (
+                {paginatedRecords.map((r) => (
                   <div key={r.id} className="space-y-2 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-[#0b57d0] dark:text-[#a8c7fa]">
@@ -530,34 +561,62 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
               </div>
             </PixelCard>
           )}
+          {filteredRecords.length > pageSize && (
+            <PixelCard className="overflow-hidden">
+              <PaginationBar page={page} totalPages={totalRecordPages} totalItems={filteredRecords.length} pageSize={pageSize} onPageChange={setPage} />
+            </PixelCard>
+          )}
         </>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {catalog.map((svc) => (
-            <PixelCard key={svc.id} className="flex flex-col justify-between p-3.5 sm:p-4">
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#1a73e8]">{svc.category}</span>
-                  <PixelBadge tone={svc.is_active ? 'green' : 'neutral'}>
-                    {svc.is_active ? 'Active' : 'Inactive'}
-                  </PixelBadge>
-                </div>
-                <h3 className="mt-1 text-sm sm:text-base font-medium text-slate-900 dark:text-white">{svc.name}</h3>
-                {svc.description && <p className="mt-1 text-xs text-slate-500">{svc.description}</p>}
-              </div>
-              <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
+        <div className="space-y-4">
+          <PixelCard className="p-3 sm:p-4">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <PixelInput
+                placeholder="Search service rates by name, category, or variant…"
+                value={rateSearch}
+                onChange={(e) => setRateSearch(e.target.value)}
+              />
+              <PixelSelect value={rateCategoryFilter} onChange={(e) => setRateCategoryFilter(e.target.value)}>
+                <option value="all">All Service Categories</option>
+                {rateCategories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </PixelSelect>
+            </div>
+          </PixelCard>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredCatalog.map((svc) => (
+              <PixelCard key={svc.id} className="flex flex-col justify-between p-4">
                 <div>
-                  <p className="text-base font-semibold">{formatINR(svc.service_charge)}</p>
-                  <p className="text-[11px] text-slate-500">Est. Parts Cost: {formatINR(svc.estimated_cost)}</p>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-[#1a73e8]">{svc.category} {svc.quality_variant ? `• ${svc.quality_variant}` : ''}</span>
+                    <PixelBadge tone={svc.is_active ? 'green' : 'neutral'}>
+                      {svc.is_active ? 'Active' : 'Inactive'}
+                    </PixelBadge>
+                  </div>
+                  <h3 className="mt-1 text-sm sm:text-base font-medium text-slate-900 dark:text-white">{svc.name}</h3>
+                  {svc.description && <p className="mt-1 text-xs text-slate-500">{svc.description}</p>}
+                  <p className="mt-1.5 text-[11px] text-[var(--pixel-text-muted)]">
+                    Parts: {formatINR(svc.parts_cost || 0)} • Labour: {formatINR(svc.labour_cost || 0)} • {svc.warranty_months || 0}m warranty
+                  </p>
                 </div>
-                <div className="flex gap-1">
-                  <PixelButton size="sm" variant="secondary" onClick={() => openCatalogForm(svc)}>
-                    <Edit3 className="h-3.5 w-3.5" />
-                  </PixelButton>
-                  <PixelButton
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setDeleteTarget({ kind: 'catalog', id: svc.id, label: svc.name })}
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                  <div>
+                    <p className="text-base font-semibold">{formatINR(svc.service_charge)}</p>
+                    <p className="text-[11px] text-slate-500">Est. Cost: {formatINR(svc.estimated_cost)}</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <PixelButton size="sm" variant="tonal" onClick={() => openRepairModal(undefined, svc)}>
+                      Create Job
+                    </PixelButton>
+                    <PixelButton size="sm" variant="secondary" onClick={() => openCatalogForm(svc)}>
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </PixelButton>
+                    <PixelButton
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setDeleteTarget({ kind: 'catalog', id: svc.id, label: svc.name })}
                   >
                     <Trash2 className="h-3.5 w-3.5 text-rose-600" />
                   </PixelButton>
@@ -565,6 +624,7 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
               </div>
             </PixelCard>
           ))}
+          </div>
         </div>
       )}
 
@@ -721,13 +781,13 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
 
       {/* Service Invoice Modal */}
       <PixelModal open={Boolean(invoiceRecord)} onClose={() => setInvoiceRecord(null)} title="Service Invoice">
-        {invoiceRecord && shop && (
+        {invoiceRecord && (
           <div className="space-y-4 text-sm">
             <div className="rounded-2xl border border-slate-200 p-5 dark:border-slate-700 space-y-3">
               <div className="flex justify-between border-b border-slate-200 pb-3 dark:border-slate-700">
                 <div>
-                  <h3 className="font-bold text-lg">{shop.name}</h3>
-                  <p className="text-xs text-slate-500">{shop.address} • {shop.phone}</p>
+                  <h3 className="font-bold text-lg">{shop?.name || 'GALAXY MOBILES'}</h3>
+                  <p className="text-xs text-slate-500">{shop?.address || ''} {shop?.phone ? `• ${shop.phone}` : ''}</p>
                 </div>
                 <div className="text-right">
                   <p className="font-bold text-[#1a73e8]">{invoiceRecord.job_number || 'SERVICE'}</p>

@@ -1,17 +1,44 @@
-import React, { useEffect, useState } from 'react'
-import { CheckCircle2, Download, LayoutGrid, Save, Sliders, Smartphone, Store } from 'lucide-react'
-import { apiPatch } from '../lib/api'
-import { DEFAULT_DASHBOARD_WIDGETS, DEFAULT_FEATURE_SETTINGS, useShop } from '../context/ShopContext'
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  CheckCircle2,
+  Download,
+  Edit3,
+  FolderKanban,
+  KeyRound,
+  LayoutGrid,
+  ListChecks,
+  Plus,
+  Save,
+  Sliders,
+  Smartphone,
+  Store,
+  Trash2,
+} from 'lucide-react'
+import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { useAuth } from '../context/AuthContext'
+import {
+  DEFAULT_DASHBOARD_WIDGETS,
+  DEFAULT_FEATURE_SETTINGS,
+  DEFAULT_PRODUCT_FIELDS,
+  useShop,
+} from '../context/ShopContext'
 import { useTheme, type ThemeMode } from '../context/ThemeContext'
 import { useToast } from '../context/ToastContext'
 import { usePwaInstallPrompt } from '../lib/hooks'
-import type { DashboardWidgetSettings, FeatureSettings } from '../types/database'
+import type {
+  CatalogOption,
+  DashboardWidgetSettings,
+  FeatureSettings,
+  ProductCategory,
+  ProductFieldSettings,
+} from '../types/database'
 import {
   PageHeader,
   PixelBadge,
   PixelButton,
   PixelCard,
   PixelInput,
+  PixelModal,
   PixelSelect,
   PixelTextarea,
 } from '../components/ui/PixelComponents'
@@ -34,9 +61,25 @@ const FEATURE_TOGGLE_LIST: Array<{ key: keyof FeatureSettings; label: string; de
   { key: 'low_stock_alerts', label: '15. Low Stock Alerts', desc: 'Minimum threshold alerts & reorder reminders' },
   { key: 'notifications', label: '16. Notifications', desc: 'Real-time sale, purchase & out-of-stock notifications' },
   { key: 'excel_import_export', label: '17. Excel Import / Export', desc: 'Bulk XLSX & CSV product imports and dataset downloads' },
-  { key: 'backup_restore', label: '18. Backup & Restore', desc: 'Full 21-table JSON backup & safe restore tools' },
+  { key: 'backup_restore', label: '18. Backup & Restore', desc: 'Full backup & safe restore tools' },
   { key: 'dark_mode', label: '19. Dark Mode Support', desc: 'Allow switching to Material You Dark theme' },
   { key: 'allow_negative_stock', label: 'Allow Negative Stock Billing', desc: 'Optional override to permit billing when stock hits 0' },
+]
+
+const PRODUCT_FIELD_TOGGLES: Array<{ key: keyof ProductFieldSettings; label: string }> = [
+  { key: 'subcategory', label: 'Subcategory Field' },
+  { key: 'supplier_id', label: 'Primary Supplier Picker' },
+  { key: 'default_location_id', label: 'Default Storage Location' },
+  { key: 'imei_number', label: 'IMEI Number (Phones)' },
+  { key: 'serial_number', label: 'Serial Number' },
+  { key: 'ram_gb', label: 'RAM (Phones)' },
+  { key: 'storage_gb', label: 'Storage (Phones)' },
+  { key: 'color', label: 'Colour / Finish' },
+  { key: 'tax_rate', label: 'Product Tax Rate (%)' },
+  { key: 'warranty_months', label: 'Warranty Months & Terms' },
+  { key: 'description', label: 'Product Description' },
+  { key: 'image_url', label: 'Product Image URL' },
+  { key: 'show_cost_in_search', label: 'Show Purchase Cost by Default in Search' },
 ]
 
 const WIDGET_TOGGLE_LIST: Array<{ key: keyof DashboardWidgetSettings; label: string }> = [
@@ -48,7 +91,17 @@ const WIDGET_TOGGLE_LIST: Array<{ key: keyof DashboardWidgetSettings; label: str
 ]
 
 export function SettingsPage() {
-  const { shop, features, dashboardWidgets, refreshShop, getSettingValue } = useShop()
+  const { user, updateAccount } = useAuth()
+  const {
+    shop,
+    health,
+    features,
+    dashboardWidgets,
+    productFields,
+    refreshShop,
+    getSettingValue,
+    triggerSyncRefresh,
+  } = useShop()
   const { theme, setTheme } = useTheme()
   const { showToast } = useToast()
   const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstallPrompt()
@@ -77,7 +130,55 @@ export function SettingsPage() {
     ...DEFAULT_DASHBOARD_WIDGETS,
     ...dashboardWidgets,
   })
+  const [localProductFields, setLocalProductFields] = useState<ProductFieldSettings>({
+    ...DEFAULT_PRODUCT_FIELDS,
+    ...productFields,
+  })
   const [savingShop, setSavingShop] = useState(false)
+
+  // Dynamic Categories CRUD
+  const [categories, setCategories] = useState<ProductCategory[]>([])
+  const [newCatName, setNewCatName] = useState('')
+  const [editCat, setEditCat] = useState<ProductCategory | null>(null)
+  const [savingCat, setSavingCat] = useState(false)
+
+  // Dynamic Brands / Models / Accessory Types CRUD
+  const [catalogOptions, setCatalogOptions] = useState<CatalogOption[]>([])
+  const [optionsMigrationNeeded, setOptionsMigrationNeeded] = useState(false)
+  const [optType, setOptType] = useState<'brand' | 'model' | 'accessory_type'>('brand')
+  const [optName, setOptName] = useState('')
+  const [optParentBrand, setOptParentBrand] = useState('')
+  const [editOpt, setEditOpt] = useState<CatalogOption | null>(null)
+  const [savingOpt, setSavingOpt] = useState(false)
+
+  // Account Email / Password update
+  const [loginEmail, setLoginEmail] = useState(user?.email || '')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [updatingAccount, setUpdatingAccount] = useState(false)
+
+  const loadCatalogLists = useCallback(async () => {
+    if (!health.ok) return
+    try {
+      const [catRes, optRes] = await Promise.all([
+        apiGet<{ categories: ProductCategory[] }>('/api/categories'),
+        apiGet<{ options: CatalogOption[]; migrationRequired?: boolean }>('/api/catalog-options'),
+      ])
+      setCategories(catRes.categories || [])
+      setCatalogOptions(optRes.options || [])
+      setOptionsMigrationNeeded(Boolean(optRes.migrationRequired))
+    } catch {
+      // ignore if offline
+    }
+  }, [health.ok])
+
+  useEffect(() => {
+    loadCatalogLists()
+  }, [loadCatalogLists])
+
+  useEffect(() => {
+    if (user?.email) setLoginEmail(user.email)
+  }, [user?.email])
 
   useEffect(() => {
     if (!shop) return
@@ -100,8 +201,13 @@ export function SettingsPage() {
     setLocalWidgets({ ...DEFAULT_DASHBOARD_WIDGETS, ...dashboardWidgets })
   }, [dashboardWidgets])
 
+  useEffect(() => {
+    setLocalProductFields({ ...DEFAULT_PRODUCT_FIELDS, ...productFields })
+  }, [productFields])
+
   const handleSaveShop = async (e?: React.FormEvent) => {
     e?.preventDefault()
+    if (savingShop) return
     setSavingShop(true)
     try {
       await apiPatch('/api/shop', {
@@ -121,13 +227,14 @@ export function SettingsPage() {
           },
           features: localFeatures,
           dashboard_widgets: localWidgets,
+          product_fields: localProductFields,
         },
       })
       if (!localFeatures.dark_mode && theme === 'dark') {
         setTheme('light')
       }
       await refreshShop()
-      showToast('Settings & feature toggles saved persistently!', 'success')
+      showToast('All settings & dynamic field controls saved!', 'success')
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update settings', 'error')
     } finally {
@@ -135,11 +242,146 @@ export function SettingsPage() {
     }
   }
 
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newCatName.trim() || savingCat) return
+    setSavingCat(true)
+    try {
+      const { category } = await apiPost<{ category: ProductCategory }>('/api/categories', {
+        name: newCatName.trim(),
+      })
+      setCategories((prev) => [...prev, category].sort((a, b) => a.name.localeCompare(b.name)))
+      setNewCatName('')
+      triggerSyncRefresh()
+      showToast(`Category "${category.name}" added`, 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create category', 'error')
+    } finally {
+      setSavingCat(false)
+    }
+  }
+
+  const handleUpdateCategory = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editCat || !editCat.name.trim() || savingCat) return
+    setSavingCat(true)
+    try {
+      const { category } = await apiPatch<{ category: ProductCategory }>(`/api/categories/${editCat.id}`, {
+        name: editCat.name.trim(),
+      })
+      setCategories((prev) =>
+        prev.map((c) => (c.id === category.id ? category : c)).sort((a, b) => a.name.localeCompare(b.name))
+      )
+      setEditCat(null)
+      triggerSyncRefresh()
+      showToast('Category updated', 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Update failed', 'error')
+    } finally {
+      setSavingCat(false)
+    }
+  }
+
+  const handleDeleteCategory = async (cat: ProductCategory) => {
+    try {
+      await apiDelete(`/api/categories/${cat.id}`)
+      setCategories((prev) => prev.filter((c) => c.id !== cat.id))
+      triggerSyncRefresh()
+      showToast(`Category "${cat.name}" deleted`, 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Delete failed', 'error')
+    }
+  }
+
+  const handleAddOption = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!optName.trim() || savingOpt) return
+    setSavingOpt(true)
+    try {
+      const { option } = await apiPost<{ option: CatalogOption }>('/api/catalog-options', {
+        option_type: optType,
+        name: optName.trim(),
+        parent_brand: optType === 'model' ? optParentBrand.trim() : '',
+      })
+      setCatalogOptions((prev) => [...prev, option].sort((a, b) => a.name.localeCompare(b.name)))
+      setOptName('')
+      setOptParentBrand('')
+      showToast(`"${option.name}" added`, 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not add item', 'error')
+    } finally {
+      setSavingOpt(false)
+    }
+  }
+
+  const handleUpdateOption = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editOpt || !editOpt.name.trim() || savingOpt) return
+    setSavingOpt(true)
+    try {
+      const { option } = await apiPatch<{ option: CatalogOption }>(`/api/catalog-options/${editOpt.id}`, {
+        name: editOpt.name.trim(),
+        parent_brand: editOpt.parent_brand || '',
+      })
+      setCatalogOptions((prev) => prev.map((o) => (o.id === option.id ? option : o)))
+      setEditOpt(null)
+      showToast('Catalog option updated', 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Update failed', 'error')
+    } finally {
+      setSavingOpt(false)
+    }
+  }
+
+  const handleDeleteOption = async (opt: CatalogOption) => {
+    try {
+      await apiDelete(`/api/catalog-options/${opt.id}`)
+      setCatalogOptions((prev) => prev.filter((o) => o.id !== opt.id))
+      showToast(`"${opt.name}" removed`, 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete option', 'error')
+    }
+  }
+
+  const handleUpdateAccount = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (updatingAccount) return
+    if (newPassword && newPassword !== confirmPassword) {
+      showToast('New password and confirmation do not match', 'error')
+      return
+    }
+    if (newPassword && newPassword.length < 6) {
+      showToast('Password must be at least 6 characters long', 'error')
+      return
+    }
+    setUpdatingAccount(true)
+    try {
+      const res = await updateAccount({
+        email: loginEmail,
+        password: newPassword || undefined,
+      })
+      setNewPassword('')
+      setConfirmPassword('')
+      showToast(
+        res.emailConfirmationPending
+          ? 'Confirmation link sent to your new email! If OWNER_EMAIL is set in .env / Vercel, update it to match.'
+          : 'Login credentials updated cleanly!',
+        'success'
+      )
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Account update failed', 'error')
+    } finally {
+      setUpdatingAccount(false)
+    }
+  }
+
+  const filteredOptions = catalogOptions.filter((o) => o.option_type === optType)
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Shop Settings & Feature Controls"
-        subtitle="Configure Galaxy Mobiles business profile, theme, optional module switches, and dashboard widgets"
+        title="Shop Settings & Dynamic Controls"
+        subtitle="Configure shop profile, categories, brands/models, dynamic product fields, account security & modules"
         breadcrumbs={[{ label: 'Settings' }]}
         actions={
           <PixelButton onClick={() => handleSaveShop()} loading={savingShop}>
@@ -150,7 +392,7 @@ export function SettingsPage() {
       />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <PixelCard className="space-y-4 p-6">
+        <PixelCard className="space-y-4 p-5 sm:p-6">
           <h2 className="text-base font-extrabold">POS Appearance &amp; Dashboard Widgets</h2>
           <PixelSelect label="Theme Mode" value={theme} onChange={(e) => setTheme(e.target.value as ThemeMode)}>
             <option value="light">Light Workspace</option>
@@ -220,7 +462,7 @@ export function SettingsPage() {
           </div>
         </PixelCard>
 
-        <PixelCard className="p-6 lg:col-span-2">
+        <PixelCard className="p-5 sm:p-6 lg:col-span-2">
           <div className="mb-4 flex items-center gap-2">
             <Store className="h-5 w-5 text-[#0b57d0]" />
             <h2 className="text-base font-extrabold">Galaxy Mobiles Profile &amp; Invoice</h2>
@@ -246,8 +488,234 @@ export function SettingsPage() {
         </PixelCard>
       </div>
 
+      {/* Dynamic Categories & Catalog Lists (Brands / Models / Accessory Types) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <PixelCard className="p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <FolderKanban className="h-5 w-5 text-[#0b57d0]" />
+            <div>
+              <h2 className="text-base font-extrabold">Product Categories ({categories.length})</h2>
+              <p className="text-xs text-[var(--pixel-text-muted)]">Add, rename, or remove categories saved in Supabase.</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleAddCategory} className="flex gap-2">
+            <PixelInput
+              placeholder="New category name (e.g. Earbuds)"
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+            />
+            <PixelButton type="submit" loading={savingCat} className="shrink-0">
+              <Plus className="h-4 w-4" />
+              Add
+            </PixelButton>
+          </form>
+
+          <div className="max-h-64 divide-y divide-[var(--pixel-border)] overflow-y-auto rounded-2xl border border-[var(--pixel-border)]">
+            {categories.length === 0 ? (
+              <p className="p-4 text-center text-xs text-[var(--pixel-text-muted)]">No categories created yet.</p>
+            ) : (
+              categories.map((cat) => (
+                <div key={cat.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
+                  <span className="font-medium truncate">{cat.name}</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEditCat({ ...cat })}
+                      className="rounded-lg p-1.5 text-[#0b57d0] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+                      title="Edit Category"
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCategory(cat)}
+                      className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      title="Delete Category"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </PixelCard>
+
+        <PixelCard className="p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <ListChecks className="h-5 w-5 text-[#0b57d0]" />
+            <div>
+              <h2 className="text-base font-extrabold">Brands, Models &amp; Dropdown Items</h2>
+              <p className="text-xs text-[var(--pixel-text-muted)]">Manage searchable dropdown choices used across Product Forms.</p>
+            </div>
+          </div>
+
+          {optionsMigrationNeeded && (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+              Run <code className="font-mono">supabase/migrations/0007_audit_fixes_and_orders.sql</code> in Supabase SQL Editor to add, edit, or delete saved Brands &amp; Models.
+            </p>
+          )}
+
+          <div className="inline-flex rounded-full border border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] p-1 gap-1">
+            {([
+              { id: 'brand', label: 'Brands' },
+              { id: 'model', label: 'Models' },
+              { id: 'accessory_type', label: 'Accessory Types' },
+            ] as const).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setOptType(t.id)}
+                className={`rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
+                  optType === t.id ? 'bg-[#0b57d0] text-white' : 'text-[var(--pixel-text-muted)]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleAddOption} className="flex flex-wrap gap-2">
+            <div className="flex-1 min-w-[160px]">
+              <PixelInput
+                placeholder={optType === 'brand' ? 'Add Brand (e.g. Samsung)' : optType === 'model' ? 'Add Model (e.g. iPhone 15)' : 'Add Accessory Type'}
+                value={optName}
+                onChange={(e) => setOptName(e.target.value)}
+              />
+            </div>
+            {optType === 'model' && (
+              <div className="w-36">
+                <PixelInput
+                  placeholder="Brand (Optional)"
+                  value={optParentBrand}
+                  onChange={(e) => setOptParentBrand(e.target.value)}
+                />
+              </div>
+            )}
+            <PixelButton type="submit" loading={savingOpt} className="shrink-0">
+              <Plus className="h-4 w-4" />
+              Add
+            </PixelButton>
+          </form>
+
+          <div className="max-h-52 divide-y divide-[var(--pixel-border)] overflow-y-auto rounded-2xl border border-[var(--pixel-border)]">
+            {filteredOptions.length === 0 ? (
+              <p className="p-4 text-center text-xs text-[var(--pixel-text-muted)]">No saved items in this list yet.</p>
+            ) : (
+              filteredOptions.map((opt) => (
+                <div key={opt.id} className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs sm:text-sm">
+                  <div className="min-w-0">
+                    <p className="font-medium truncate">{opt.name}</p>
+                    {opt.parent_brand && <p className="text-[11px] text-[var(--pixel-text-muted)]">{opt.parent_brand}</p>}
+                  </div>
+                  {!optionsMigrationNeeded && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditOpt({ ...opt })}
+                        className="rounded-lg p-1.5 text-[#0b57d0] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+                        title="Edit"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteOption(opt)}
+                        className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        title="Delete"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </PixelCard>
+      </div>
+
+      {/* Dynamic Product Form Field Visibility Controls */}
+      <PixelCard className="p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold">Dynamic Product Form Fields</h2>
+            <p className="text-xs text-[var(--pixel-text-muted)]">
+              Show or hide optional product fields in Add/Edit Product forms without affecting essential fields or database data.
+            </p>
+          </div>
+          <PixelButton size="sm" onClick={() => handleSaveShop()} loading={savingShop}>
+            Save Field Visibility
+          </PixelButton>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {PRODUCT_FIELD_TOGGLES.map((f) => {
+            const on = Boolean(localProductFields[f.key])
+            return (
+              <label
+                key={f.key}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--pixel-border)] px-3.5 py-2.5 text-xs font-medium cursor-pointer"
+              >
+                <span>{f.label}</span>
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={(e) =>
+                    setLocalProductFields((prev) => ({ ...prev, [f.key]: e.target.checked }))
+                  }
+                  className="h-4 w-4 accent-[#0b57d0]"
+                />
+              </label>
+            )
+          })}
+        </div>
+      </PixelCard>
+
+      {/* Owner Account Security (Login Email & Password) */}
+      <PixelCard className="p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <KeyRound className="h-5 w-5 text-[#0b57d0]" />
+          <div>
+            <h2 className="text-base font-extrabold">Owner Login Credentials (Email &amp; Password)</h2>
+            <p className="text-xs text-[var(--pixel-text-muted)]">
+              Update your Supabase login email or password. If you change login email, also update <code className="font-mono">OWNER_EMAIL</code> in Vercel / <code className="font-mono">.env</code>.
+            </p>
+          </div>
+        </div>
+        <form onSubmit={handleUpdateAccount} className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-end">
+          <PixelInput
+            label="Login Email"
+            type="email"
+            value={loginEmail}
+            onChange={(e) => setLoginEmail(e.target.value)}
+            required
+          />
+          <PixelInput
+            label="New Password (Optional)"
+            type="password"
+            placeholder="Min 6 characters"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
+          <PixelInput
+            label="Confirm New Password"
+            type="password"
+            placeholder="Re-enter password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+          />
+          <div className="sm:col-span-3 flex justify-end">
+            <PixelButton type="submit" loading={updatingAccount}>
+              <KeyRound className="h-4 w-4" />
+              Update Login Email / Password
+            </PixelButton>
+          </div>
+        </form>
+      </PixelCard>
+
       {/* Feature ON/OFF Switches */}
-      <PixelCard className="p-6 space-y-4">
+      <PixelCard className="p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sliders className="h-5 w-5 text-[#0b57d0]" />
@@ -292,6 +760,47 @@ export function SettingsPage() {
           })}
         </div>
       </PixelCard>
+
+      <PixelModal open={Boolean(editCat)} onClose={() => setEditCat(null)} title="Edit Category">
+        {editCat && (
+          <form onSubmit={handleUpdateCategory} className="space-y-4">
+            <PixelInput
+              label="Category Name *"
+              value={editCat.name}
+              onChange={(e) => setEditCat({ ...editCat, name: e.target.value })}
+              required
+            />
+            <div className="flex justify-end gap-2">
+              <PixelButton type="button" variant="secondary" onClick={() => setEditCat(null)}>Cancel</PixelButton>
+              <PixelButton type="submit" loading={savingCat}>Save Category</PixelButton>
+            </div>
+          </form>
+        )}
+      </PixelModal>
+
+      <PixelModal open={Boolean(editOpt)} onClose={() => setEditOpt(null)} title="Edit Dropdown Item">
+        {editOpt && (
+          <form onSubmit={handleUpdateOption} className="space-y-4">
+            <PixelInput
+              label="Name *"
+              value={editOpt.name}
+              onChange={(e) => setEditOpt({ ...editOpt, name: e.target.value })}
+              required
+            />
+            {editOpt.option_type === 'model' && (
+              <PixelInput
+                label="Brand (Optional)"
+                value={editOpt.parent_brand}
+                onChange={(e) => setEditOpt({ ...editOpt, parent_brand: e.target.value })}
+              />
+            )}
+            <div className="flex justify-end gap-2">
+              <PixelButton type="button" variant="secondary" onClick={() => setEditOpt(null)}>Cancel</PixelButton>
+              <PixelButton type="submit" loading={savingOpt}>Save</PixelButton>
+            </div>
+          </form>
+        )}
+      </PixelModal>
     </div>
   )
 }

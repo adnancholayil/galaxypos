@@ -194,6 +194,11 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
           .lte('expense_date', endUtc),
       ])
 
+      if (existingRes.error) throw existingRes.error
+      if (historyRes.error) throw historyRes.error
+      if (payRes.error) throw payRes.error
+      if (expRes.error) throw expRes.error
+
       const payments = payRes.data || []
       const expenses = expRes.data || []
 
@@ -210,7 +215,10 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
         const amt = Number(p.amount || 0)
         if (p.direction === 'in') {
           if (p.payment_method === 'cash') {
-            if (String(p.notes || '').toLowerCase().includes('balance collection')) {
+            if (
+              p.reference_type === 'due_collection' ||
+              String(p.notes || '').toLowerCase().includes('balance collection')
+            ) {
               cash_dues_collected += amt
             } else {
               cash_sales += amt
@@ -225,7 +233,7 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
             other_sales += amt
           }
         } else if (p.payment_method === 'cash') {
-          if (p.reference_type === 'sale_reversal') cash_refunds += amt
+          if (p.reference_type === 'sale_reversal' || p.reference_type === 'sales_return') cash_refunds += amt
           else if (p.reference_type === 'purchase') cash_paid_suppliers += amt
         }
       }
@@ -286,6 +294,11 @@ export async function handleOperationsRoutes({ db, shopId, pathname, method, url
       db.from('product_categories').select('id, name').eq('shop_id', shopId),
       db.from('location_stock').select('location_id, quantity, stock_locations(name), products(purchase_price)').eq('shop_id', shopId),
     ])
+
+    if (saleItemsRes.error) throw saleItemsRes.error
+    if (prodsRes.error) throw prodsRes.error
+    if (catsRes.error) throw catsRes.error
+    if (locStockRes.error) throw locStockRes.error
 
     const catNameById = Object.fromEntries((catsRes.data || []).map((c) => [c.id, c.name]))
     const byProduct = {}

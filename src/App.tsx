@@ -146,11 +146,12 @@ export function App() {
                       <Route path="/products/:id" element={<ProductDetailPage />} />
                       <Route path="/products/:id/edit" element={<ProductFormPage />} />
                       <Route path="/stock" element={<StockManagementPage initialTab="inventory" />} />
-                      <Route path="/stock/adjustment" element={<StockManagementPage initialTab="inventory" />} />
+                      <Route path="/stock/adjustment" element={<StockManagementPage initialTab="inventory" mode="adjustment" />} />
                       <Route path="/purchases" element={<PurchasesPage />} />
                       <Route path="/customers" element={<CustomersPage />} />
                       <Route path="/suppliers" element={<SuppliersPage />} />
-                      <Route path="/services" element={<ServiceChargesPage />} />
+                      <Route path="/services" element={<ServiceChargesPage defaultTab="records" />} />
+                      <Route path="/services/rates" element={<ServiceChargesPage defaultTab="catalog" />} />
                       <Route path="/services/jobs" element={<RepairJobsPage />} />
                       <Route path="/expenses" element={<ExpensesPage />} />
                       <Route path="/payments" element={<PaymentsPage />} />

@@ -33,20 +33,30 @@ import {
   PixelModal,
   PixelSelect,
   PixelTextarea,
+  SearchableSelect,
 } from '../components/ui/PixelComponents'
 
 type StockTab = 'inventory' | 'locations' | 'imeis' | 'movements'
 
-export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?: StockTab }) {
+export function StockManagementPage({
+  initialTab = 'inventory',
+  mode = 'default',
+}: {
+  initialTab?: StockTab
+  mode?: 'default' | 'adjustment'
+}) {
   const { health, isFeatureEnabled, isOnline, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [tab, setTab] = useState<StockTab>(initialTab)
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all')
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 150)
   const [page, setPage] = useState(1)
+  const [locPage, setLocPage] = useState(1)
+  const [imeiPage, setImeiPage] = useState(1)
+  const [movePage, setMovePage] = useState(1)
   const pageSize = 25
 
   const [products, setProducts] = useState<Product[]>([])
@@ -57,9 +67,10 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
   const [imeis, setImeis] = useState<ProductImei[]>([])
   const [loading, setLoading] = useState(true)
 
-  // Stock adjustment modal
+  // Stock adjustment modal & inline page
   const [adjustTarget, setAdjustTarget] = useState<Product | null>(null)
-  const [adjustType, setAdjustType] = useState<'adjustment_in' | 'adjustment_out'>('adjustment_in')
+  const [quickProdId, setQuickProdId] = useState('')
+  const [adjustType, setAdjustType] = useState<'adjustment_in' | 'adjustment_out' | 'set_exact'>('adjustment_in')
   const [adjustQty, setAdjustQty] = useState('1')
   const [adjustReason, setAdjustReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -100,7 +111,9 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
     try {
       const [pRes, mRes, lRes, lsRes, trRes, imRes] = await Promise.all([
         apiGetWithCache<{ products: Product[] }>('products', '/api/products'),
-        apiGetWithCache<{ movements: StockMovement[] }>('stock_movements', '/api/stock/movements'),
+        apiGetWithCache<{ movements: StockMovement[] }>('stock_movements', '/api/stock/movements').catch(() => ({
+          data: { movements: [] },
+        })),
         apiGetWithCache<{ locations: StockLocation[] }>('locations', '/api/locations').catch(() => ({
           data: { locations: [] },
         })),
@@ -125,14 +138,19 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
       const targetId = searchParams.get('product')
       if (targetId) {
         const found = list.find((p) => p.id === targetId)
-        if (found) setAdjustTarget(found)
+        if (found) {
+          setQuickProdId(found.id)
+          if (mode !== 'adjustment') {
+            setAdjustTarget(found)
+          }
+        }
       }
-    } catch {
-      // ignore if offline without cache
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load stock data', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok, isOnline, searchParams])
+  }, [health.ok, isOnline, searchParams, mode, showToast])
 
   useEffect(() => {
     loadData()
@@ -178,13 +196,60 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
     })
   }, [imeis, imeiStatusFilter, imeiSearch])
 
-  const handleAdjustSubmit = async (e: React.FormEvent) => {
+  const paginatedLocationStock = useMemo(
+    () => filteredLocationStock.slice((locPage - 1) * pageSize, locPage * pageSize),
+    [filteredLocationStock, locPage]
+  )
+  const paginatedImeis = useMemo(
+    () => filteredImeis.slice((imeiPage - 1) * pageSize, imeiPage * pageSize),
+    [filteredImeis, imeiPage]
+  )
+  const paginatedMovements = useMemo(
+    () => movements.slice((movePage - 1) * pageSize, movePage * pageSize),
+    [movements, movePage]
+  )
+
+  const activeAdjustProduct = useMemo(
+    () => adjustTarget || products.find((p) => p.id === quickProdId) || null,
+    [adjustTarget, products, quickProdId]
+  )
+
+  const closeAdjustModal = () => {
+    setAdjustTarget(null)
+    if (searchParams.get('product')) {
+      setSearchParams({}, { replace: true })
+    }
+  }
+
+  const handleAdjustSubmit = async (e: React.FormEvent, inlineMode = false) => {
     e.preventDefault()
-    if (!adjustTarget) return
-    const qty = Math.floor(Number(adjustQty || 0))
-    if (qty <= 0) {
-      showToast('Quantity must be greater than zero', 'error')
+    const target = inlineMode ? products.find((p) => p.id === quickProdId) : adjustTarget
+    if (!target) {
+      showToast('Select a product to adjust stock', 'error')
       return
+    }
+    const rawNum = Math.floor(Number(adjustQty || 0))
+    let rpcType: 'adjustment_in' | 'adjustment_out' = 'adjustment_in'
+    let rpcQty = rawNum
+    if (adjustType === 'set_exact') {
+      if (rawNum < 0) {
+        showToast('Exact stock count cannot be negative', 'error')
+        return
+      }
+      const delta = rawNum - Number(target.quantity || 0)
+      if (delta === 0) {
+        showToast('Stock is already at that exact count', 'info')
+        return
+      }
+      rpcType = delta > 0 ? 'adjustment_in' : 'adjustment_out'
+      rpcQty = Math.abs(delta)
+    } else {
+      if (rawNum <= 0) {
+        showToast('Quantity must be greater than zero', 'error')
+        return
+      }
+      rpcType = adjustType
+      rpcQty = rawNum
     }
     if (!adjustReason.trim()) {
       showToast('Please enter a reason for this stock adjustment', 'error')
@@ -193,15 +258,18 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
     setSubmitting(true)
     try {
       await apiPost('/api/stock/adjust', {
-        product_id: adjustTarget.id,
-        adjustment_type: adjustType,
-        quantity: qty,
+        product_id: target.id,
+        adjustment_type: rpcType,
+        quantity: rpcQty,
         reason: adjustReason.trim(),
       })
-      showToast(`Stock updated for "${adjustTarget.name}".`, 'success')
+      showToast(`Stock updated for "${target.name}".`, 'success')
       setAdjustTarget(null)
       setAdjustQty('1')
       setAdjustReason('')
+      if (searchParams.get('product')) {
+        setSearchParams({}, { replace: true })
+      }
       triggerSyncRefresh()
       await loadData()
     } catch (err) {
@@ -312,10 +380,87 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Stock, Locations & IMEI Management"
-        subtitle="Manage inventory, inter-location transfers, serialized IMEI units, and audit movements"
-        breadcrumbs={[{ label: 'Stock Management' }]}
+        title={mode === 'adjustment' ? 'Stock Adjustment' : 'Stock, Locations & IMEI Management'}
+        subtitle={
+          mode === 'adjustment'
+            ? 'Adjust stock counts with a live Before → After preview and audit reason'
+            : 'Manage inventory, inter-location transfers, serialized IMEI units, and audit movements'
+        }
+        backTo={mode === 'adjustment' ? '/stock' : '/'}
+        breadcrumbs={
+          mode === 'adjustment'
+            ? [{ label: 'Stock Management', to: '/stock' }, { label: 'Stock Adjustment' }]
+            : [{ label: 'Stock Management' }]
+        }
       />
+
+      {mode === 'adjustment' && (
+        <PixelCard className="p-4 sm:p-5 space-y-4 border-[#0b57d0]/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-[var(--pixel-text)]">Quick Stock Adjustment</h2>
+              <p className="text-xs text-[var(--pixel-text-muted)]">
+                Add stock, reduce damaged units, or set the exact physical shelf count.
+              </p>
+            </div>
+            {activeAdjustProduct && (
+              <PixelBadge tone="blue">
+                Current: {activeAdjustProduct.quantity} → New:{' '}
+                {adjustType === 'set_exact'
+                  ? Math.max(Math.floor(Number(adjustQty || 0)), 0)
+                  : adjustType === 'adjustment_in'
+                    ? activeAdjustProduct.quantity + Math.max(Math.floor(Number(adjustQty || 0)), 0)
+                    : Math.max(activeAdjustProduct.quantity - Math.max(Math.floor(Number(adjustQty || 0)), 0), 0)}
+              </PixelBadge>
+            )}
+          </div>
+          <form onSubmit={(e) => handleAdjustSubmit(e, true)} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
+            <SearchableSelect
+              label="Select Product *"
+              value={quickProdId}
+              onChange={(val) => setQuickProdId(val)}
+              placeholder="Choose product…"
+              searchPlaceholder="Search product or SKU…"
+              options={products.map((p) => ({
+                value: p.id,
+                label: p.name,
+                sublabel: `${p.sku} • Stock: ${p.quantity}`,
+              }))}
+            />
+            <PixelSelect
+              label="Adjustment Mode"
+              value={adjustType}
+              onChange={(e) => setAdjustType(e.target.value as 'adjustment_in' | 'adjustment_out' | 'set_exact')}
+            >
+              <option value="adjustment_in">Add Stock (+)</option>
+              <option value="adjustment_out">Reduce Stock (-)</option>
+              <option value="set_exact">Set Exact Count (=)</option>
+            </PixelSelect>
+            <PixelInput
+              label={adjustType === 'set_exact' ? 'New Physical Count *' : 'Quantity *'}
+              type="number"
+              min={adjustType === 'set_exact' ? '0' : '1'}
+              step="1"
+              value={adjustQty}
+              onChange={(e) => setAdjustQty(e.target.value)}
+              required
+            />
+            <PixelInput
+              label="Audit Reason *"
+              placeholder="Physical count / Damaged / Opening fix"
+              value={adjustReason}
+              onChange={(e) => setAdjustReason(e.target.value)}
+              required
+            />
+            <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
+              <PixelButton type="submit" loading={submitting}>
+                <ArrowDownUp className="h-4 w-4" />
+                Save Stock Adjustment
+              </PixelButton>
+            </div>
+          </form>
+        </PixelCard>
+      )}
 
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="w-full overflow-x-auto no-scrollbar sm:w-auto">
@@ -607,7 +752,7 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--pixel-border)]">
-                      {filteredLocationStock.map((ls) => (
+                      {paginatedLocationStock.map((ls) => (
                         <tr key={ls.id}>
                           <td className="py-2.5 font-bold">{ls.stock_locations?.name || 'Location'}</td>
                           <td className="py-2.5">
@@ -618,6 +763,13 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
                       ))}
                     </tbody>
                   </table>
+                  <PaginationBar
+                    page={locPage}
+                    totalPages={Math.max(1, Math.ceil(filteredLocationStock.length / pageSize))}
+                    totalItems={filteredLocationStock.length}
+                    pageSize={pageSize}
+                    onPageChange={setLocPage}
+                  />
                 </div>
               )}
 
@@ -685,7 +837,7 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
                       </td>
                     </tr>
                   ) : (
-                    filteredImeis.map((im) => (
+                    paginatedImeis.map((im) => (
                       <tr key={im.id}>
                         <td className="px-4 py-3">
                           <p className="font-bold text-sm">{im.imei_1}</p>
@@ -710,6 +862,13 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={imeiPage}
+              totalPages={Math.max(1, Math.ceil(filteredImeis.length / pageSize))}
+              totalItems={filteredImeis.length}
+              pageSize={pageSize}
+              onPageChange={setImeiPage}
+            />
           </PixelCard>
         </div>
       )}
@@ -729,7 +888,7 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--pixel-border)]">
-                {movements.map((m) => (
+                {paginatedMovements.map((m) => (
                   <tr key={m.id}>
                     <td className="px-4 py-3 text-xs text-[var(--pixel-text-muted)]">{formatISTDateTime(m.created_at)}</td>
                     <td className="px-4 py-3 font-bold text-[var(--pixel-text)]">
@@ -752,34 +911,53 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={movePage}
+            totalPages={Math.max(1, Math.ceil(movements.length / pageSize))}
+            totalItems={movements.length}
+            pageSize={pageSize}
+            onPageChange={setMovePage}
+          />
         </PixelCard>
       )}
 
       {/* Adjust Stock Modal */}
       <PixelModal
         open={Boolean(adjustTarget)}
-        onClose={() => setAdjustTarget(null)}
+        onClose={closeAdjustModal}
         title={`Adjust Stock: ${adjustTarget?.name || ''}`}
         subtitle={`Current available stock: ${adjustTarget?.quantity ?? 0} units.`}
       >
-        <form onSubmit={handleAdjustSubmit} className="space-y-4">
+        <form onSubmit={(e) => handleAdjustSubmit(e, false)} className="space-y-4">
           <PixelSelect
-            label="Adjustment Direction"
+            label="Adjustment Mode"
             value={adjustType}
-            onChange={(e) => setAdjustType(e.target.value as 'adjustment_in' | 'adjustment_out')}
+            onChange={(e) => setAdjustType(e.target.value as 'adjustment_in' | 'adjustment_out' | 'set_exact')}
           >
             <option value="adjustment_in">Add Stock (+)</option>
             <option value="adjustment_out">Reduce Stock (-)</option>
+            <option value="set_exact">Set Exact Count (=)</option>
           </PixelSelect>
           <PixelInput
-            label="Quantity *"
+            label={adjustType === 'set_exact' ? 'New Physical Count *' : 'Quantity *'}
             type="number"
-            min="1"
+            min={adjustType === 'set_exact' ? '0' : '1'}
             step="1"
             value={adjustQty}
             onChange={(e) => setAdjustQty(e.target.value)}
             required
           />
+          {adjustTarget && (
+            <p className="text-xs font-medium text-[#0b57d0] dark:text-[#a8c7fa]">
+              Preview: {adjustTarget.quantity} →{' '}
+              {adjustType === 'set_exact'
+                ? Math.max(Math.floor(Number(adjustQty || 0)), 0)
+                : adjustType === 'adjustment_in'
+                  ? adjustTarget.quantity + Math.max(Math.floor(Number(adjustQty || 0)), 0)
+                  : Math.max(adjustTarget.quantity - Math.max(Math.floor(Number(adjustQty || 0)), 0), 0)}{' '}
+              units
+            </p>
+          )}
           <PixelTextarea
             label="Mandatory Audit Reason *"
             rows={3}
@@ -789,7 +967,7 @@ export function StockManagementPage({ initialTab = 'inventory' }: { initialTab?:
             required
           />
           <div className="flex justify-end gap-2">
-            <PixelButton type="button" variant="secondary" onClick={() => setAdjustTarget(null)}>Cancel</PixelButton>
+            <PixelButton type="button" variant="secondary" onClick={closeAdjustModal}>Cancel</PixelButton>
             <PixelButton type="submit" loading={submitting}>
               <ArrowDownUp className="h-4 w-4" />
               Apply Adjustment

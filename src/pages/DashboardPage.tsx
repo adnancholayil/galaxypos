@@ -56,7 +56,8 @@ const POS_MODULES: ModuleCardDef[] = [
   { title: 'Stock Adjustment', description: 'Audited stock add/reduce with reasons', to: '/stock/adjustment', icon: SlidersHorizontal, accent: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300' },
   { title: 'Customers', description: 'Customer CRUD & purchase history', to: '/customers', icon: Users, accent: 'bg-pink-100 text-pink-700 dark:bg-pink-950 dark:text-pink-300' },
   { title: 'Suppliers', description: 'Distributors & purchase records', to: '/suppliers', icon: Truck, accent: 'bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-950 dark:text-fuchsia-300', feature: 'supplier_management' },
-  { title: 'Mobile Service Management', description: 'Register repairs & service rate card', to: '/services', icon: Wrench, accent: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300', feature: 'repair_management' },
+  { title: 'Mobile Service Management', description: 'Register repairs & service bills', to: '/services', icon: Wrench, accent: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300', feature: 'repair_management' },
+  { title: 'Service Rates', description: 'Manage service rate cards & parts cost', to: '/services/rates', icon: ShieldCheck, accent: 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300', feature: 'repair_management' },
   { title: 'Repair Job Tracking', description: 'Status, delivery, IMEI & service bills', to: '/services/jobs', icon: Smartphone, accent: 'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300', feature: 'repair_management' },
   { title: 'Expenses', description: 'Shop rent, bills & daily expenses', to: '/expenses', icon: Receipt, accent: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300', feature: 'expense_management' },
   { title: 'Payments', description: 'Cash/UPI/Card ledger & partial dues', to: '/payments', icon: CreditCard, accent: 'bg-lime-100 text-lime-700 dark:bg-lime-950 dark:text-lime-300' },
@@ -178,8 +179,7 @@ export function DashboardPage() {
               <p>
                 Add <code className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] dark:bg-amber-900/50 dark:text-amber-100">SUPABASE_SERVICE_ROLE_KEY</code> to{' '}
                 <code className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] dark:bg-amber-900/50 dark:text-amber-100">.env</code> (server-only, never{' '}
-                <code className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] dark:bg-amber-900/50 dark:text-amber-100">VITE_*</code>) and execute{' '}
-                <code className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] dark:bg-amber-900/50 dark:text-amber-100">supabase/migrations/0004_single_shop_pos.sql</code>.
+                <code className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] dark:bg-amber-900/50 dark:text-amber-100">VITE_*</code>) and run SQL migrations <code className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] dark:bg-amber-900/50 dark:text-amber-100">0004</code>–<code className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] dark:bg-amber-900/50 dark:text-amber-100">0007</code> in Supabase.
               </p>
             </div>
           </div>

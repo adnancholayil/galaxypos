@@ -168,10 +168,10 @@ export function RepairJobsPage() {
                   <PixelButton
                     size="sm"
                     variant="secondary"
-                    onClick={() => quickUpdate(j, { status: 'completed', delivery_status: 'delivered', payment_status: 'paid', paid_amount: j.service_charge })}
+                    onClick={() => quickUpdate(j, { status: 'delivered', delivery_status: 'delivered', payment_status: 'paid', paid_amount: j.service_charge })}
                   >
                     <Truck className="h-3.5 w-3.5" />
-                    Mark Delivered & Paid
+                    Mark Delivered &amp; Paid
                   </PixelButton>
                 )}
               </div>

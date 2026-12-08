@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Plus, Save, ScanBarcode, Sparkles } from 'lucide-react'
-import { apiGet, apiPatch, apiPost } from '../lib/api'
+import { Edit3, Plus, Save, ScanBarcode, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
+import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import type {
+  CatalogOption,
   Product,
   ProductCategory,
   ProductType,
@@ -22,24 +23,29 @@ import {
   PixelModal,
   PixelSelect,
   PixelTextarea,
+  SearchableSelect,
 } from '../components/ui/PixelComponents'
 
 export function ProductFormPage() {
   const { id } = useParams<{ id: string }>()
   const isEdit = Boolean(id)
-  const { health, loading: shopLoading, isFeatureEnabled, triggerSyncRefresh } = useShop()
+  const { health, loading: shopLoading, isFeatureEnabled, isFieldEnabled, triggerSyncRefresh } = useShop()
+  const showField = (key: Parameters<typeof isFieldEnabled>[0]) =>
+    typeof isFieldEnabled === 'function' ? isFieldEnabled(key) : true
   const { showToast } = useToast()
   const navigate = useNavigate()
 
   const [categories, setCategories] = useState<ProductCategory[]>([])
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [locations, setLocations] = useState<StockLocation[]>([])
+  const [catalogOptions, setCatalogOptions] = useState<CatalogOption[]>([])
   const [variants, setVariants] = useState<ProductVariant[]>([])
   const [loading, setLoading] = useState(isEdit)
   const [saving, setSaving] = useState(false)
   const [scannerTarget, setScannerTarget] = useState<'barcode' | 'imei' | null>(null)
   const [newCatOpen, setNewCatOpen] = useState(false)
   const [newCatName, setNewCatName] = useState('')
+  const [creatingCat, setCreatingCat] = useState(false)
 
   const [varName, setVarName] = useState('')
   const [varQuality, setVarQuality] = useState<VariantQualityLevel>('standard')
@@ -50,6 +56,8 @@ export function ProductFormPage() {
   const [varQty, setVarQty] = useState('0')
   const [varLocId, setVarLocId] = useState('')
   const [savingVar, setSavingVar] = useState(false)
+  const [editVar, setEditVar] = useState<ProductVariant | null>(null)
+  const [updatingVar, setUpdatingVar] = useState(false)
 
   const [productType, setProductType] = useState<ProductType>('smartphone')
   const [subcategory, setSubcategory] = useState('')
@@ -82,16 +90,56 @@ export function ProductFormPage() {
       apiGet<{ categories: ProductCategory[] }>('/api/categories').catch(() => ({ categories: [] })),
       apiGet<{ suppliers: Supplier[] }>('/api/suppliers').catch(() => ({ suppliers: [] })),
       apiGet<{ locations: StockLocation[] }>('/api/locations').catch(() => ({ locations: [] })),
-    ]).then(([catRes, supRes, locRes]) => {
+      apiGet<{ options: CatalogOption[] }>('/api/catalog-options').catch(() => ({ options: [] })),
+    ]).then(([catRes, supRes, locRes, optRes]) => {
       const list = catRes.categories || []
       setCategories(list)
       setSuppliers(supRes.suppliers || [])
       setLocations((locRes.locations || []).filter((l) => l.is_active))
+      setCatalogOptions((optRes.options || []).filter((o) => o.is_active !== false))
       if (!isEdit && list.length > 0) {
         setCategoryId((prev) => prev || list[0].id)
       }
     })
   }, [shopLoading, health.ok, isEdit])
+
+  const brandOptions = useMemo(() => {
+    const base = catalogOptions
+      .filter((o) => o.option_type === 'brand')
+      .map((o) => ({ value: o.name, label: o.name }))
+    if (brand && !base.some((b) => b.value === brand)) {
+      base.unshift({ value: brand, label: brand })
+    }
+    return base
+  }, [catalogOptions, brand])
+
+  const modelOptions = useMemo(() => {
+    const models = catalogOptions
+      .filter((o) => o.option_type === 'model')
+      .sort((a, b) => {
+        const aMatch = brand && a.parent_brand.toLowerCase() === brand.toLowerCase() ? 0 : 1
+        const bMatch = brand && b.parent_brand.toLowerCase() === brand.toLowerCase() ? 0 : 1
+        return aMatch - bMatch || a.name.localeCompare(b.name)
+      })
+      .map((o) => ({
+        value: o.name,
+        label: o.name,
+        sublabel: o.parent_brand || undefined,
+      }))
+    if (model && !models.some((m) => m.value === model)) {
+      models.unshift({ value: model, label: model, sublabel: brand || undefined })
+    }
+    return models
+  }, [catalogOptions, brand, model])
+
+  const handleCloseScanner = useCallback(() => setScannerTarget(null), [])
+  const handleBarcodeDetected = useCallback(
+    (code: string) => {
+      if (scannerTarget === 'imei') setImeiNumber(code)
+      else setBarcode(code)
+    },
+    [scannerTarget]
+  )
 
   useEffect(() => {
     if (!isEdit || !id || shopLoading || !health.ok) return
@@ -138,7 +186,8 @@ export function ProductFormPage() {
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newCatName.trim()) return
+    if (!newCatName.trim() || creatingCat) return
+    setCreatingCat(true)
     try {
       const { category } = await apiPost<{ category: ProductCategory }>('/api/categories', {
         name: newCatName.trim(),
@@ -150,6 +199,8 @@ export function ProductFormPage() {
       showToast(`Category "${category.name}" created`, 'success')
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create category', 'error')
+    } finally {
+      setCreatingCat(false)
     }
   }
 
@@ -244,6 +295,44 @@ export function ProductFormPage() {
     }
   }
 
+  const handleUpdateVariant = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editVar || updatingVar) return
+    setUpdatingVar(true)
+    try {
+      const { variant } = await apiPatch<{ variant: ProductVariant }>(`/api/variants/${editVar.id}`, {
+        variant_name: editVar.variant_name,
+        quality_level: editVar.quality_level,
+        sku: editVar.sku,
+        barcode: editVar.barcode || '',
+        purchase_price: editVar.purchase_price,
+        selling_price: editVar.selling_price,
+        quantity: editVar.quantity,
+      })
+      setVariants((prev) => prev.map((v) => (v.id === variant.id ? variant : v)))
+      setEditVar(null)
+      showToast('Variant updated & total stock synced', 'success')
+      triggerSyncRefresh()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update variant', 'error')
+    } finally {
+      setUpdatingVar(false)
+    }
+  }
+
+  const handleDeleteVariant = async (variant: ProductVariant) => {
+    try {
+      await apiDelete(`/api/variants/${variant.id}`)
+      setVariants((prev) => prev.filter((v) => v.id !== variant.id))
+      showToast(`Variant "${variant.variant_name}" removed`, 'success')
+      triggerSyncRefresh()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete variant', 'error')
+    }
+  }
+
+  const isPhoneType = productType === 'smartphone' || productType === 'feature_phone'
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -282,72 +371,82 @@ export function ProductFormPage() {
                 required
               />
 
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <PixelSelect
-                    label="Category"
-                    value={categoryId}
-                    onChange={(e) => setCategoryId(e.target.value)}
-                  >
-                    <option value="">Uncategorized</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </PixelSelect>
-                </div>
-                <PixelButton
-                  type="button"
-                  variant="tonal"
-                  onClick={() => setNewCatOpen(true)}
-                  title="Add Category"
-                >
-                  <Plus className="h-4 w-4" />
-                </PixelButton>
+              <div className="w-full">
+                <SearchableSelect
+                  label="Category"
+                  value={categoryId}
+                  onChange={setCategoryId}
+                  placeholder="Uncategorized"
+                  searchPlaceholder="Search category…"
+                  onAddNew={() => setNewCatOpen(true)}
+                  addNewLabel="+ New Category"
+                  options={[
+                    { value: '', label: 'Uncategorized' },
+                    ...categories.map((c) => ({ value: c.id, label: c.name })),
+                  ]}
+                />
               </div>
 
-              <PixelInput
-                label="Subcategory (Optional)"
-                placeholder="e.g. Fast Charger, Matte Glass, MagSafe"
-                value={subcategory}
-                onChange={(e) => setSubcategory(e.target.value)}
-              />
-              <PixelSelect
-                label="Primary Supplier"
-                value={supplierId}
-                onChange={(e) => setSupplierId(e.target.value)}
-              >
-                <option value="">None / Multiple</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </PixelSelect>
-              <PixelSelect
-                label="Default Storage Location"
-                value={defaultLocationId}
-                onChange={(e) => setDefaultLocationId(e.target.value)}
-              >
-                <option value="">Unassigned</option>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </PixelSelect>
-              <PixelInput
+              {showField('subcategory') && (
+                <PixelInput
+                  label={productType === 'accessory' ? 'Accessory Subcategory / Type' : 'Subcategory (Optional)'}
+                  placeholder={productType === 'accessory' ? 'e.g. Fast Charger, Matte Glass, MagSafe' : 'Optional subcategory'}
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                />
+              )}
+
+              {showField('supplier_id') && (
+                <SearchableSelect
+                  label="Primary Supplier"
+                  value={supplierId}
+                  onChange={setSupplierId}
+                  placeholder="None / Multiple"
+                  searchPlaceholder="Search supplier…"
+                  options={[
+                    { value: '', label: 'None / Multiple' },
+                    ...suppliers.map((s) => ({
+                      value: s.id,
+                      label: s.name,
+                      sublabel: s.contact_number || undefined,
+                    })),
+                  ]}
+                />
+              )}
+
+              {showField('default_location_id') && (
+                <PixelSelect
+                  label="Default Storage Location"
+                  value={defaultLocationId}
+                  onChange={(e) => setDefaultLocationId(e.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  {locations.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </PixelSelect>
+              )}
+
+              <SearchableSelect
                 label="Brand"
-                placeholder="Samsung, Apple, Xiaomi, Vivo…"
                 value={brand}
-                onChange={(e) => setBrand(e.target.value)}
+                onChange={setBrand}
+                placeholder="Samsung, Apple, Xiaomi…"
+                searchPlaceholder="Type or search brand…"
+                allowCustom
+                options={brandOptions}
               />
-              <PixelInput
-                label="Model Number"
-                placeholder="e.g. SM-A556E"
+
+              <SearchableSelect
+                label={productType === 'accessory' ? 'Compatible Model / Series' : 'Model Number'}
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onChange={setModel}
+                placeholder="e.g. SM-A556E / iPhone 15"
+                searchPlaceholder="Type or search model…"
+                allowCustom
+                options={modelOptions}
               />
               <PixelInput
                 label="Product SKU *"
@@ -383,47 +482,57 @@ export function ProductFormPage() {
                   </button>
                 }
               />
-              <PixelInput
-                label="IMEI Number (Smartphones)"
-                placeholder="15-digit IMEI"
-                value={imeiNumber}
-                onChange={(e) => setImeiNumber(e.target.value)}
-                rightElement={
-                  <button
-                    type="button"
-                    onClick={() => setScannerTarget('imei')}
-                    className="rounded-full p-1.5 text-[#1a73e8] hover:bg-blue-50 cursor-pointer"
-                    title="Scan IMEI"
-                  >
-                    <ScanBarcode className="h-4 w-4" />
-                  </button>
-                }
-              />
-              <PixelInput
-                label="Serial Number"
-                placeholder="Manufacturer S/N"
-                value={serialNumber}
-                onChange={(e) => setSerialNumber(e.target.value)}
-              />
+              {isPhoneType && showField('imei_number') && (
+                <PixelInput
+                  label="IMEI Number (Mobile Phone)"
+                  placeholder="15-digit IMEI"
+                  value={imeiNumber}
+                  onChange={(e) => setImeiNumber(e.target.value)}
+                  rightElement={
+                    <button
+                      type="button"
+                      onClick={() => setScannerTarget('imei')}
+                      className="rounded-full p-1.5 text-[#1a73e8] hover:bg-blue-50 cursor-pointer"
+                      title="Scan IMEI"
+                    >
+                      <ScanBarcode className="h-4 w-4" />
+                    </button>
+                  }
+                />
+              )}
+              {showField('serial_number') && (
+                <PixelInput
+                  label="Serial Number"
+                  placeholder="Manufacturer S/N"
+                  value={serialNumber}
+                  onChange={(e) => setSerialNumber(e.target.value)}
+                />
+              )}
 
-              <PixelInput
-                label="RAM"
-                placeholder="e.g. 8GB"
-                value={ram}
-                onChange={(e) => setRam(e.target.value)}
-              />
-              <PixelInput
-                label="Storage"
-                placeholder="e.g. 256GB"
-                value={storage}
-                onChange={(e) => setStorage(e.target.value)}
-              />
-              <PixelInput
-                label="Colour Variant"
-                placeholder="e.g. Awesome Navy"
-                value={color}
-                onChange={(e) => setColor(e.target.value)}
-              />
+              {isPhoneType && showField('ram_gb') && (
+                <PixelInput
+                  label="RAM"
+                  placeholder="e.g. 8GB"
+                  value={ram}
+                  onChange={(e) => setRam(e.target.value)}
+                />
+              )}
+              {isPhoneType && showField('storage_gb') && (
+                <PixelInput
+                  label="Storage"
+                  placeholder="e.g. 256GB"
+                  value={storage}
+                  onChange={(e) => setStorage(e.target.value)}
+                />
+              )}
+              {showField('color') && (
+                <PixelInput
+                  label={isPhoneType ? 'Colour Variant' : 'Colour / Finish'}
+                  placeholder={isPhoneType ? 'e.g. Awesome Navy' : 'e.g. Black / Clear / Matte'}
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                />
+              )}
 
               <PixelInput
                 label="Purchase Price (₹) *"
@@ -443,14 +552,16 @@ export function ProductFormPage() {
                 onChange={(e) => setSellingPrice(e.target.value)}
                 required
               />
-              <PixelInput
-                label="Tax Rate (%)"
-                type="number"
-                step="0.01"
-                min="0"
-                value={taxRate}
-                onChange={(e) => setTaxRate(e.target.value)}
-              />
+              {showField('tax_rate') && (
+                <PixelInput
+                  label="Tax Rate (%)"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={taxRate}
+                  onChange={(e) => setTaxRate(e.target.value)}
+                />
+              )}
 
               {!isEdit ? (
                 <PixelInput
@@ -463,12 +574,23 @@ export function ProductFormPage() {
                   required
                 />
               ) : (
-                <PixelInput
-                  label="Current Stock (Read-only)"
-                  value={quantity}
-                  disabled
-                  hint="Use Stock Adjustment to modify stock with an audit reason."
-                />
+                <div className="space-y-1.5">
+                  <PixelInput
+                    label="Current Stock (Read-only)"
+                    value={quantity}
+                    disabled
+                    rightElement={
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/stock/adjustment?product=${id}`)}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#e8f0fe] px-2.5 py-1 text-[11px] font-semibold text-[#174ea6] hover:bg-[#d2e3fc] cursor-pointer"
+                      >
+                        <SlidersHorizontal className="h-3 w-3" />
+                        Adjust
+                      </button>
+                    }
+                  />
+                </div>
               )}
 
               <PixelInput
@@ -480,37 +602,47 @@ export function ProductFormPage() {
                 onChange={(e) => setMinStockLevel(e.target.value)}
                 required
               />
-              <PixelInput
-                label="Warranty Period (Months)"
-                type="number"
-                min="0"
-                step="1"
-                value={warrantyMonths}
-                onChange={(e) => setWarrantyMonths(e.target.value)}
-              />
+              {showField('warranty_months') && (
+                <PixelInput
+                  label="Warranty Period (Months)"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={warrantyMonths}
+                  onChange={(e) => setWarrantyMonths(e.target.value)}
+                />
+              )}
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <PixelInput
-                label="Warranty Terms / Notes"
-                placeholder="e.g. 1 Year Brand Warranty + 6 Months Accessories"
-                value={warrantyNotes}
-                onChange={(e) => setWarrantyNotes(e.target.value)}
-              />
-              <PixelInput
-                label="Product Image URL (Optional)"
-                placeholder="https://…"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-              />
-            </div>
+            {(showField('warranty_months') || showField('image_url')) && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {showField('warranty_months') && (
+                  <PixelInput
+                    label="Warranty Terms / Notes"
+                    placeholder="e.g. 1 Year Brand Warranty + 6 Months Accessories"
+                    value={warrantyNotes}
+                    onChange={(e) => setWarrantyNotes(e.target.value)}
+                  />
+                )}
+                {showField('image_url') && (
+                  <PixelInput
+                    label="Product Image URL (Optional)"
+                    placeholder="https://…"
+                    value={imageUrl}
+                    onChange={(e) => setImageUrl(e.target.value)}
+                  />
+                )}
+              </div>
+            )}
 
-            <PixelTextarea
-              label="Product Description / Notes"
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
+            {showField('description') && (
+              <PixelTextarea
+                label="Product Description / Notes"
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            )}
 
             <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
               <PixelButton type="button" variant="secondary" onClick={() => navigate('/products')}>
@@ -549,6 +681,7 @@ export function ProductFormPage() {
                     <th className="px-3.5 py-2.5 text-right">Buy</th>
                     <th className="px-3.5 py-2.5 text-right">Sell</th>
                     <th className="px-3.5 py-2.5 text-right">Stock</th>
+                    <th className="px-3.5 py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--pixel-border)]">
@@ -560,6 +693,26 @@ export function ProductFormPage() {
                       <td className="px-3.5 py-2.5 text-right">₹{v.purchase_price}</td>
                       <td className="px-3.5 py-2.5 text-right font-bold">₹{v.selling_price}</td>
                       <td className="px-3.5 py-2.5 text-right font-bold">{v.quantity}</td>
+                      <td className="px-3.5 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditVar({ ...v })}
+                            className="rounded-lg p-1.5 text-[#0b57d0] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+                            title="Edit variant"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteVariant(v)}
+                            className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                            title="Delete variant"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -567,10 +720,10 @@ export function ProductFormPage() {
             </div>
           )}
 
-          <form onSubmit={handleAddVariant} className="grid grid-cols-1 gap-3 sm:grid-cols-4 lg:grid-cols-8 items-end">
+          <form onSubmit={handleAddVariant} className="grid grid-cols-1 gap-3 sm:grid-cols-4 lg:grid-cols-9 items-end">
             <PixelInput
               label="Variant Name *"
-              placeholder="Privacy Glass / matte"
+              placeholder="Privacy Glass / Matte"
               value={varName}
               onChange={(e) => setVarName(e.target.value)}
               className="lg:col-span-2"
@@ -586,6 +739,7 @@ export function ProductFormPage() {
               <option value="premium">Premium</option>
             </PixelSelect>
             <PixelInput label="Variant SKU" placeholder="Auto" value={varSku} onChange={(e) => setVarSku(e.target.value)} />
+            <PixelInput label="Barcode" placeholder="Optional" value={varBarcode} onChange={(e) => setVarBarcode(e.target.value)} />
             <PixelInput label="Buy (₹)" type="number" step="0.01" value={varBuy} onChange={(e) => setVarBuy(e.target.value)} />
             <PixelInput label="Sell (₹)" type="number" step="0.01" value={varSell} onChange={(e) => setVarSell(e.target.value)} />
             <PixelInput label="Qty" type="number" min="0" value={varQty} onChange={(e) => setVarQty(e.target.value)} />
@@ -595,7 +749,7 @@ export function ProductFormPage() {
                 <option key={l.id} value={l.id}>{l.name}</option>
               ))}
             </PixelSelect>
-            <PixelButton type="submit" loading={savingVar} className="sm:col-span-2 lg:col-span-8 justify-center">
+            <PixelButton type="submit" loading={savingVar} className="sm:col-span-4 lg:col-span-9 justify-center">
               <Plus className="h-4 w-4" />
               Add Variant
             </PixelButton>
@@ -605,13 +759,76 @@ export function ProductFormPage() {
 
       <BarcodeScannerModal
         open={Boolean(scannerTarget)}
-        onClose={() => setScannerTarget(null)}
-        onDetected={(code) => {
-          if (scannerTarget === 'imei') setImeiNumber(code)
-          else setBarcode(code)
-        }}
+        onClose={handleCloseScanner}
+        onDetected={handleBarcodeDetected}
         title={scannerTarget === 'imei' ? 'Scan IMEI Barcode' : 'Scan Product Barcode'}
       />
+
+      <PixelModal open={Boolean(editVar)} onClose={() => setEditVar(null)} title="Edit Variant">
+        {editVar && (
+          <form onSubmit={handleUpdateVariant} className="space-y-3">
+            <PixelInput
+              label="Variant Name *"
+              value={editVar.variant_name}
+              onChange={(e) => setEditVar({ ...editVar, variant_name: e.target.value })}
+              required
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <PixelSelect
+                label="Quality"
+                value={editVar.quality_level}
+                onChange={(e) => setEditVar({ ...editVar, quality_level: e.target.value as VariantQualityLevel })}
+              >
+                <option value="basic">Basic</option>
+                <option value="standard">Standard</option>
+                <option value="premium">Premium</option>
+              </PixelSelect>
+              <PixelInput
+                label="SKU *"
+                value={editVar.sku}
+                onChange={(e) => setEditVar({ ...editVar, sku: e.target.value })}
+                required
+              />
+            </div>
+            <PixelInput
+              label="Barcode"
+              value={editVar.barcode || ''}
+              onChange={(e) => setEditVar({ ...editVar, barcode: e.target.value })}
+            />
+            <div className="grid grid-cols-3 gap-3">
+              <PixelInput
+                label="Buy (₹)"
+                type="number"
+                step="0.01"
+                value={String(editVar.purchase_price)}
+                onChange={(e) => setEditVar({ ...editVar, purchase_price: Number(e.target.value || 0) })}
+              />
+              <PixelInput
+                label="Sell (₹)"
+                type="number"
+                step="0.01"
+                value={String(editVar.selling_price)}
+                onChange={(e) => setEditVar({ ...editVar, selling_price: Number(e.target.value || 0) })}
+              />
+              <PixelInput
+                label="Stock Qty"
+                type="number"
+                min="0"
+                value={String(editVar.quantity)}
+                onChange={(e) => setEditVar({ ...editVar, quantity: Math.max(Math.floor(Number(e.target.value || 0)), 0) })}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <PixelButton type="button" variant="secondary" onClick={() => setEditVar(null)}>
+                Cancel
+              </PixelButton>
+              <PixelButton type="submit" loading={updatingVar}>
+                Save Variant
+              </PixelButton>
+            </div>
+          </form>
+        )}
+      </PixelModal>
 
       <PixelModal open={newCatOpen} onClose={() => setNewCatOpen(false)} title="Add Category">
         <form onSubmit={handleCreateCategory} className="space-y-4">
@@ -626,7 +843,7 @@ export function ProductFormPage() {
             <PixelButton type="button" variant="secondary" onClick={() => setNewCatOpen(false)}>
               Cancel
             </PixelButton>
-            <PixelButton type="submit">Create Category</PixelButton>
+            <PixelButton type="submit" loading={creatingCat}>Create Category</PixelButton>
           </div>
         </form>
       </PixelModal>

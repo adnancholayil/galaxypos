@@ -523,3 +523,43 @@ export interface DashboardMetrics {
   customer_outstanding?: number
   daily_closed?: boolean
 }
+
+export interface ShopOrder {
+  id: string
+  shop_id: string
+  item_name: string
+  customer_name: string
+  customer_phone: string
+  quantity: number
+  notes: string
+  status: 'pending' | 'ordered'
+  ordered_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CatalogOption {
+  id: string
+  shop_id?: string
+  option_type: 'brand' | 'model' | 'accessory_type'
+  name: string
+  parent_brand: string
+  is_active: boolean
+  created_at?: string
+}
+
+export interface ProductFieldSettings {
+  subcategory: boolean
+  supplier_id: boolean
+  default_location_id: boolean
+  imei_number: boolean
+  serial_number: boolean
+  ram_gb: boolean
+  storage_gb: boolean
+  color: boolean
+  tax_rate: boolean
+  warranty_months: boolean
+  description: boolean
+  image_url: boolean
+  show_cost_in_search: boolean
+}

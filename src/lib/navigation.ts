@@ -186,7 +186,14 @@ export const POS_NAV_CATEGORIES: PosNavCategory[] = [
         label: 'Mobile Service',
         to: '/services',
         icon: Wrench,
-        description: 'Register repair tickets & manage rate card',
+        description: 'Register repair tickets & service bills',
+        feature: 'repair_management',
+      },
+      {
+        label: 'Service Rates',
+        to: '/services/rates',
+        icon: ShieldCheck,
+        description: 'Manage repair rate cards, parts & labour cost',
         feature: 'repair_management',
       },
       {

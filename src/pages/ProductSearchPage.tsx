@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowRight,
+  Eye,
+  EyeOff,
   Package,
   ScanBarcode,
   Search,
@@ -18,6 +20,7 @@ import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
 import {
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -25,13 +28,18 @@ import {
 } from '../components/ui/PixelComponents'
 
 export function ProductSearchPage() {
-  const { health, isOnline, syncTick } = useShop()
+  const { health, isOnline, isFieldEnabled, syncTick } = useShop()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const inputRef = useRef<HTMLInputElement>(null)
 
   const [query, setQuery] = useState(() => searchParams.get('q') || '')
   const debouncedQuery = useDebouncedValue(query, 120)
+  const [showCost, setShowCost] = useState(() =>
+    typeof isFieldEnabled === 'function' ? isFieldEnabled('show_cost_in_search') : true
+  )
+  const [page, setPage] = useState(1)
+  const pageSize = 30
 
   useEffect(() => {
     const qParam = searchParams.get('q')
@@ -70,8 +78,8 @@ export function ProductSearchPage() {
   const filtered = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase()
     if (!q) return products
-    return products.filter((p) =>
-      [
+    return products.filter((p) => {
+      const topMatch = [
         p.name,
         p.brand,
         p.model,
@@ -85,8 +93,22 @@ export function ProductSearchPage() {
       ]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q))
-    )
+      if (topMatch) return true
+      return (p.product_variants || []).some((v) =>
+        [v.variant_name, v.sku, v.barcode].filter(Boolean).some((s) => String(s).toLowerCase().includes(q))
+      )
+    })
   }, [products, debouncedQuery])
+
+  useEffect(() => {
+    setPage(1)
+  }, [debouncedQuery])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const paginated = useMemo(
+    () => filtered.slice((page - 1) * pageSize, page * pageSize),
+    [filtered, page]
+  )
 
   return (
     <div className="space-y-5">
@@ -138,13 +160,23 @@ export function ProductSearchPage() {
             <ScanBarcode className="h-5 w-5" />
           </button>
         </div>
-        <div className="mt-2 flex items-center justify-between px-1 text-xs text-slate-500">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
           <span>
             {loading
               ? 'Loading products…'
               : `Showing ${filtered.length} of ${products.length} active products`}
           </span>
-          <span>Tap any product for full specs & history</span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowCost((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--pixel-surface-container)] px-2.5 py-1 text-[11px] font-medium text-[var(--pixel-text)] cursor-pointer"
+            >
+              {showCost ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {showCost ? 'Hide Cost' : 'Show Cost'}
+            </button>
+            <span className="hidden sm:inline">Tap any product or cost for management details</span>
+          </div>
         </div>
       </PixelCard>
 
@@ -162,8 +194,9 @@ export function ProductSearchPage() {
           action={<PixelButton onClick={() => navigate('/products/new')}>Add New Product</PixelButton>}
         />
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {filtered.map((p) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {paginated.map((p) => {
             const isOut = p.quantity === 0
             const isLow = p.quantity > 0 && p.quantity <= p.min_stock_level
             const specs = [p.ram, p.storage, p.color].filter(Boolean).join(' • ')
@@ -195,7 +228,17 @@ export function ProductSearchPage() {
                     <p className="text-base font-semibold text-slate-900 dark:text-white">
                       {formatINR(p.selling_price)}
                     </p>
-                    <p className="text-xs text-slate-500">Cost: {formatINR(p.purchase_price)}</p>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        navigate(`/products/${p.id}/edit`)
+                      }}
+                      title="Open product pricing & management details"
+                      className="mt-0.5 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs font-medium text-[#0b57d0] hover:bg-[#d3e3fd]/60 dark:text-[#a8c7fa] dark:hover:bg-[#0842a0]/40 cursor-pointer"
+                    >
+                      Cost: {showCost ? formatINR(p.purchase_price) : '₹ ••••'}
+                    </button>
                   </div>
                 </div>
 
@@ -245,6 +288,16 @@ export function ProductSearchPage() {
               </PixelCard>
             )
           })}
+          </div>
+          <PixelCard className="overflow-hidden">
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={pageSize}
+              onPageChange={setPage}
+            />
+          </PixelCard>
         </div>
       )}
 

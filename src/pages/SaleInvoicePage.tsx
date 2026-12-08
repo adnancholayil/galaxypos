@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { CreditCard, Download, MessageCircle, Printer, RotateCcw, Smartphone } from 'lucide-react'
+import { CreditCard, Download, MessageCircle, Printer, RefreshCw, RotateCcw, Smartphone } from 'lucide-react'
 import { apiGet, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { downloadSaleInvoicePdf } from '../lib/invoicePdf'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
-import type { PaymentMethod, Sale, SaleItem } from '../types/database'
+import type { PaymentMethod, Sale, SaleItem, Shop } from '../types/database'
 import {
   PageHeader,
   PixelBadge,
@@ -20,7 +21,7 @@ import {
 
 export function SaleInvoicePage() {
   const { id } = useParams<{ id: string }>()
-  const { shop, triggerSyncRefresh } = useShop()
+  const { shop, loading: shopLoading, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
   const navigate = useNavigate()
 
@@ -28,6 +29,7 @@ export function SaleInvoicePage() {
   const [items, setItems] = useState<SaleItem[]>([])
   const [printMode, setPrintMode] = useState<'a4' | 'thermal'>('a4')
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   const [reversalOpen, setReversalOpen] = useState(false)
   const [reversalType, setReversalType] = useState<'cancelled' | 'refunded'>('refunded')
@@ -40,14 +42,30 @@ export function SaleInvoicePage() {
   const [collecting, setCollecting] = useState(false)
 
   const loadInvoice = useCallback(async () => {
-    if (!id) return
+    if (!id) {
+      setLoading(false)
+      return
+    }
+    setLoadError(null)
     try {
       const res = await apiGet<{ sale: Sale; items: SaleItem[] }>(`/api/sales/${id}`)
       setSale(res.sale)
       setItems(res.items || [])
       setCollectAmt(String(res.sale?.balance_due || 0))
-    } catch {
-      setSale(null)
+    } catch (err) {
+      const cachedSales = readCache<{ sales?: Sale[] }>('sales_recent')?.sales || []
+      const cachedSale = cachedSales.find((s) => s.id === id) || null
+      if (cachedSale) {
+        setSale(cachedSale)
+        setItems([])
+        setCollectAmt(String(cachedSale.balance_due || 0))
+      } else {
+        setSale(null)
+        const msg = err instanceof Error ? err.message : 'Unable to load invoice'
+        if (!msg.toLowerCase().includes('not found')) {
+          setLoadError(msg)
+        }
+      }
     } finally {
       setLoading(false)
     }
@@ -98,8 +116,26 @@ export function SaleInvoicePage() {
     }
   }
 
+  const fallbackShop: Shop = {
+    id: sale?.shop_id || '',
+    name: 'GALAXY MOBILES',
+    address: '',
+    phone: '',
+    email: '',
+    gstin: '',
+    currency: 'INR',
+    timezone: 'Asia/Kolkata',
+    date_format: 'dd/MM/yyyy',
+    invoice_prefix: 'GM',
+    invoice_footer: 'Thank you for shopping at Galaxy Mobiles!',
+    logo_url: '',
+    created_at: '',
+    updated_at: '',
+  }
+  const activeShop = shop || fallbackShop
+
   const handleWhatsAppShare = () => {
-    if (!sale || !shop) return
+    if (!sale) return
     const itemLines = items
       .map(
         (i, idx) =>
@@ -110,7 +146,7 @@ export function SaleInvoicePage() {
       .join('\n')
 
     const msg = [
-      `*${shop.name}*`,
+      `*${activeShop.name}*`,
       `Invoice: *${sale.invoice_number}*`,
       `Date: ${formatISTDateTime(sale.sale_date)}`,
       sale.customer_name ? `Customer: ${sale.customer_name}` : '',
@@ -120,7 +156,7 @@ export function SaleInvoicePage() {
       `Total: *${formatINR(sale.total_amount)}*`,
       sale.balance_due > 0 ? `Paid: ${formatINR(sale.paid_amount)} | Balance Due: *${formatINR(sale.balance_due)}*` : `Paid via ${PAYMENT_METHOD_LABELS[sale.payment_method] || sale.payment_method}`,
       '',
-      shop.invoice_footer || 'Thank you for shopping at Galaxy Mobiles!',
+      activeShop.invoice_footer || 'Thank you for shopping at Galaxy Mobiles!',
     ]
       .filter((line) => line !== '')
       .join('\n')
@@ -130,20 +166,33 @@ export function SaleInvoicePage() {
     window.open(`${target}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
   }
 
-  if (loading) {
+  if (loading || (shopLoading && !shop && !sale)) {
     return <PixelCard className="p-8 text-center text-sm text-slate-500">Loading invoice…</PixelCard>
   }
 
-  if (!sale || !shop) {
+  if (!sale) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Invoice Not Found" backTo="/sales/history" />
-        <PixelCard className="p-8 text-center text-sm text-slate-500">
-          This invoice could not be found.
+        <PageHeader title={loadError ? 'Unable to Load Invoice' : 'Invoice Not Found'} backTo="/sales/history" />
+        <PixelCard className="p-8 text-center text-sm text-slate-500 space-y-3">
+          <p>{loadError || 'This invoice could not be found.'}</p>
+          <div className="flex justify-center gap-2">
+            {loadError && (
+              <PixelButton variant="tonal" onClick={loadInvoice}>
+                <RefreshCw className="h-4 w-4" />
+                Retry
+              </PixelButton>
+            )}
+            <PixelButton variant="secondary" onClick={() => navigate('/sales/history')}>
+              Sales History
+            </PixelButton>
+          </div>
         </PixelCard>
       </div>
     )
   }
+
+  const effectiveShop = shop || fallbackShop
 
   return (
     <div className="space-y-5">
@@ -181,7 +230,7 @@ export function SaleInvoicePage() {
               <Printer className="h-4 w-4" />
               Print
             </PixelButton>
-            <PixelButton onClick={() => downloadSaleInvoicePdf(shop, sale, items)}>
+            <PixelButton onClick={() => downloadSaleInvoicePdf(effectiveShop, sale, items)}>
               <Download className="h-4 w-4" />
               PDF
             </PixelButton>
@@ -209,10 +258,10 @@ export function SaleInvoicePage() {
         /* 80mm Thermal POS Receipt */
         <PixelCard className="mx-auto max-w-[340px] p-5 font-mono text-xs text-slate-900 bg-white print:border-0 print:shadow-none">
           <div className="text-center border-b border-dashed border-slate-400 pb-3 space-y-0.5">
-            <p className="text-base font-bold">{shop.name}</p>
-            {shop.address && <p>{shop.address}</p>}
-            {shop.phone && <p>Ph: {shop.phone}</p>}
-            {shop.gstin && <p>GSTIN: {shop.gstin}</p>}
+            <p className="text-base font-bold">{effectiveShop.name}</p>
+            {effectiveShop.address && <p>{effectiveShop.address}</p>}
+            {effectiveShop.phone && <p>Ph: {effectiveShop.phone}</p>}
+            {effectiveShop.gstin && <p>GSTIN: {effectiveShop.gstin}</p>}
           </div>
           <div className="py-2.5 border-b border-dashed border-slate-400 space-y-0.5">
             <div className="flex justify-between">
@@ -270,7 +319,7 @@ export function SaleInvoicePage() {
             )}
           </div>
           <p className="pt-3 border-t border-dashed border-slate-400 text-center">
-            {shop.invoice_footer || 'Thank you! Visit Again.'}
+            {effectiveShop.invoice_footer || 'Thank you! Visit Again.'}
           </p>
         </PixelCard>
       ) : (
@@ -278,18 +327,18 @@ export function SaleInvoicePage() {
         <PixelCard className="mx-auto max-w-3xl overflow-hidden p-6 sm:p-10 print:border-0 print:shadow-none">
           <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-start dark:border-slate-800">
             <div className="flex items-start gap-3">
-              {shop.logo_url ? (
-                <img src={shop.logo_url} alt={shop.name} className="h-12 w-12 rounded-2xl object-cover" />
+              {effectiveShop.logo_url ? (
+                <img src={effectiveShop.logo_url} alt={effectiveShop.name} className="h-12 w-12 rounded-2xl object-cover" />
               ) : (
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1a73e8] text-white">
                   <Smartphone className="h-6 w-6" />
                 </div>
               )}
               <div>
-                <h2 className="text-xl font-bold text-slate-900 dark:text-white">{shop.name}</h2>
-                {shop.address && <p className="text-xs text-slate-500">{shop.address}</p>}
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">{effectiveShop.name}</h2>
+                {effectiveShop.address && <p className="text-xs text-slate-500">{effectiveShop.address}</p>}
                 <p className="text-xs text-slate-500">
-                  {[shop.phone && `Ph: ${shop.phone}`, shop.email, shop.gstin && `GSTIN: ${shop.gstin}`]
+                  {[effectiveShop.phone && `Ph: ${effectiveShop.phone}`, effectiveShop.email, effectiveShop.gstin && `GSTIN: ${effectiveShop.gstin}`]
                     .filter(Boolean)
                     .join(' • ')}
                 </p>
@@ -416,7 +465,7 @@ export function SaleInvoicePage() {
           )}
 
           <p className="mt-8 border-t border-slate-100 pt-4 text-center text-xs text-slate-500 dark:border-slate-800">
-            {shop.invoice_footer || 'Thank you for shopping at Galaxy Mobiles!'}
+            {effectiveShop.invoice_footer || 'Thank you for shopping at Galaxy Mobiles!'}
           </p>
         </PixelCard>
       )}

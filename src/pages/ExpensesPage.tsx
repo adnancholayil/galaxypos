@@ -49,10 +49,12 @@ export function ExpensesPage() {
     try {
       const res = await apiGet<{ expenses: Expense[] }>('/api/expenses')
       setExpenses(res.expenses || [])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load expenses', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok])
+  }, [health.ok, showToast])
 
   useEffect(() => {
     loadData()

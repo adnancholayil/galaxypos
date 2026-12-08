@@ -13,6 +13,7 @@ import type {
   AppSetting,
   DashboardWidgetSettings,
   FeatureSettings,
+  ProductFieldSettings,
   Shop,
 } from '../types/database'
 
@@ -47,6 +48,22 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetSettings = {
   show_quick_modules: true,
 }
 
+export const DEFAULT_PRODUCT_FIELDS: ProductFieldSettings = {
+  subcategory: true,
+  supplier_id: true,
+  default_location_id: true,
+  imei_number: true,
+  serial_number: true,
+  ram_gb: true,
+  storage_gb: true,
+  color: true,
+  tax_rate: true,
+  warranty_months: true,
+  description: true,
+  image_url: true,
+  show_cost_in_search: true,
+}
+
 interface HealthStatus {
   ok: boolean
   configured: boolean
@@ -66,7 +83,9 @@ interface ShopContextValue {
   syncTick: number
   features: FeatureSettings
   dashboardWidgets: DashboardWidgetSettings
+  productFields: ProductFieldSettings
   isFeatureEnabled: (key: keyof FeatureSettings) => boolean
+  isFieldEnabled: (key: keyof ProductFieldSettings) => boolean
   refreshShop: () => Promise<void>
   refreshNotifications: () => Promise<void>
   markNotificationRead: (id: string) => Promise<void>
@@ -220,9 +239,17 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     'dashboard_widgets',
     DEFAULT_DASHBOARD_WIDGETS as unknown as DashboardWidgetSettings & Record<string, unknown>
   )
+  const productFields = getSettingValue<ProductFieldSettings & Record<string, unknown>>(
+    'product_fields',
+    DEFAULT_PRODUCT_FIELDS as unknown as ProductFieldSettings & Record<string, unknown>
+  )
   const isFeatureEnabled = useCallback(
     (key: keyof FeatureSettings) => Boolean(features[key]),
     [features]
+  )
+  const isFieldEnabled = useCallback(
+    (key: keyof ProductFieldSettings) => Boolean(productFields[key]),
+    [productFields]
   )
 
   const unreadCount = notifications.filter((n) => !n.is_read).length
@@ -242,7 +269,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         syncTick,
         features,
         dashboardWidgets,
+        productFields,
         isFeatureEnabled,
+        isFieldEnabled,
         refreshShop,
         refreshNotifications,
         markNotificationRead,

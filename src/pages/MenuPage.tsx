@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Clock, LayoutDashboard, Search, ShoppingCart, X } from 'lucide-react'
 import { useShop } from '../context/ShopContext'
 import { apiGetWithCache } from '../lib/api'
@@ -7,13 +7,19 @@ import { formatINR } from '../lib/format'
 import { useDebouncedValue } from '../lib/hooks'
 import { getRecentOptions, POS_NAV_CATEGORIES } from '../lib/navigation'
 import type { Product } from '../types/database'
+import { HomeOrdersSection } from '../components/HomeOrdersSection'
 import { PixelBadge, PixelButton } from '../components/ui/PixelComponents'
 
 export function MenuPage() {
   const { shop, health, isFeatureEnabled, isOnline } = useShop()
   const navigate = useNavigate()
   const location = useLocation()
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const selectedCategoryId = searchParams.get('cat')
+  const setSelectedCategoryId = (catId: string | null) => {
+    if (catId) setSearchParams({ cat: catId })
+    else setSearchParams({})
+  }
   const [productQuery, setProductQuery] = useState('')
   const debouncedProductQuery = useDebouncedValue(productQuery, 150)
   const [products, setProducts] = useState<Product[]>([])
@@ -104,7 +110,7 @@ export function MenuPage() {
                     }
                   }}
                   placeholder="Search products, model, IMEI, SKU…"
-                  className="h-10 w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] pl-9 pr-8 text-xs sm:text-sm font-normal text-[var(--pixel-text)] placeholder:text-[var(--pixel-text-muted)] focus:border-[#0b57d0] focus:outline-none dark:focus:border-[#a8c7fa]"
+                  className="h-10 w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] pl-9 pr-8 text-base sm:text-sm font-normal text-[var(--pixel-text)] placeholder:text-[var(--pixel-text-muted)] focus:border-[#0b57d0] focus:outline-none dark:focus:border-[#a8c7fa]"
                 />
                 {productQuery && (
                   <button
@@ -249,6 +255,8 @@ export function MenuPage() {
               )
             })}
           </section>
+
+          <HomeOrdersSection />
         </div>
       ) : (
         /* Clean Selected Category Features as Compact Mobile App Icons */
@@ -305,6 +313,8 @@ export function MenuPage() {
               )
             })}
           </section>
+
+          <HomeOrdersSection />
         </div>
       )}
     </div>

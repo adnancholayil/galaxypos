@@ -259,4 +259,43 @@ describe('Server Data Access Layer & Security Checks', () => {
     if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
     else delete process.env.SUPABASE_SERVICE_ROLE_KEY
   })
+
+  it('normalizes encoded Vercel catch-all paths, strips illegal XML chars, and configures /api rewrites', () => {
+    expect(
+      normalizeVercelRequestUrl({
+        url: '/api/%5B...path%5D?path=export&path=products&format=xlsx',
+        query: { path: ['export', 'products'], format: 'xlsx' },
+      })
+    ).toBe('/api/export/products?format=xlsx')
+
+    const vercelCfg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'vercel.json'), 'utf8'))
+    expect(vercelCfg.rewrites).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: '/api/(.*)', destination: '/api/[...path]?path=$1' }),
+      ])
+    )
+
+    const buf = rowsToXlsxBuffer([{ Name: 'Test\u0007Control\u000BChar', SKU: 'CTRL-1' }], 'Sheet')
+    const parsed = parseXlsxBuffer(buf)
+    expect(parsed.rows[0].Name).toBe('TestControlChar')
+  })
+
+  it('enforces auth on new /api/orders, /api/catalog-options, and /api/categories/:id routes', async () => {
+    const prevUrl = process.env.SUPABASE_URL
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    process.env.SUPABASE_URL = 'https://eqvcnszbasonmnyybgls.supabase.co'
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'dummy-server-key-for-auth-check'
+
+    const r1 = await createMockReqRes('GET', '/api/orders')
+    const r2 = await createMockReqRes('GET', '/api/catalog-options')
+    const r3 = await createMockReqRes('PATCH', '/api/categories/11111111-1111-1111-1111-111111111111', JSON.stringify({ name: 'Test' }))
+    expect(r1.statusCode).toBe(401)
+    expect(r2.statusCode).toBe(401)
+    expect(r3.statusCode).toBe(401)
+
+    if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl
+    else delete process.env.SUPABASE_URL
+    if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
+    else delete process.env.SUPABASE_SERVICE_ROLE_KEY
+  })
 })

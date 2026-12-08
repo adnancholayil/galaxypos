@@ -9,6 +9,7 @@ interface AuthContextValue {
   loading: boolean
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => Promise<void>
+  updateAccount: (updates: { email?: string; password?: string }) => Promise<{ emailConfirmationPending: boolean }>
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
@@ -63,6 +64,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(null)
   }, [])
 
+  const updateAccount = useCallback(
+    async (updates: { email?: string; password?: string }) => {
+      if (!isSupabaseAuthConfigured) {
+        throw new Error('Supabase Auth is not configured.')
+      }
+      const payload: { email?: string; password?: string } = {}
+      const trimmedEmail = updates.email?.trim()
+      if (trimmedEmail && trimmedEmail.toLowerCase() !== (session?.user?.email || '').toLowerCase()) {
+        payload.email = trimmedEmail
+      }
+      if (updates.password && updates.password.trim()) {
+        payload.password = updates.password.trim()
+      }
+      if (!payload.email && !payload.password) {
+        throw new Error('Provide a new email or password to update.')
+      }
+      const { data, error } = await supabaseAuth.auth.updateUser(payload)
+      if (error) throw error
+      if (data.user && session) {
+        setSession({ ...session, user: data.user })
+      }
+      return { emailConfirmationPending: Boolean(payload.email) }
+    },
+    [session]
+  )
+
   return (
     <AuthContext.Provider
       value={{
@@ -71,6 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         signIn,
         signOut,
+        updateAccount,
       }}
     >
       {children}

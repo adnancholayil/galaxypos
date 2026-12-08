@@ -39,6 +39,7 @@ import {
   PixelInput,
   PixelModal,
   PixelSelect,
+  SearchableSelect,
   SkeletonBox,
 } from '../components/ui/PixelComponents'
 
@@ -169,7 +170,17 @@ export function NewSalePage() {
         prev.map((item) => {
           const fresh = loadedProducts.find((p) => p.id === item.product.id)
           if (!fresh) return item
-          return { ...item, product: fresh, quantity: Math.min(item.quantity, Math.max(fresh.quantity, 1)) }
+          const freshVariant = item.variant
+            ? (fresh.product_variants || []).find((v) => v.id === item.variant?.id) || item.variant
+            : null
+          const maxQty = freshVariant ? freshVariant.quantity : fresh.quantity
+          return {
+            ...item,
+            product: fresh,
+            variant: freshVariant,
+            unitPrice: item.unitPrice > 0 ? item.unitPrice : freshVariant?.selling_price ?? fresh.selling_price,
+            quantity: Math.min(item.quantity, Math.max(maxQty, 1)),
+          }
         })
       )
     } catch {
@@ -247,40 +258,77 @@ export function NewSalePage() {
     const q = debouncedQuery.trim().toLowerCase()
     if (!q) return products.slice(0, 20)
     return products
-      .filter((p) =>
-        [p.name, p.brand, p.model, p.sku, p.barcode, p.imei_number, p.serial_number]
+      .filter((p) => {
+        const directMatch = [p.name, p.brand, p.model, p.sku, p.barcode, p.imei_number, p.serial_number]
           .filter(Boolean)
           .some((v) => String(v).toLowerCase().includes(q))
-      )
+        if (directMatch) return true
+        return (p.product_variants || []).some((v) =>
+          [v.variant_name, v.sku, v.barcode].filter(Boolean).some((s) => String(s).toLowerCase().includes(q))
+        )
+      })
       .slice(0, 24)
   }, [products, debouncedQuery])
 
-  const handleBarcodeDetected = (code: string) => {
-    const normalized = code.trim().toLowerCase()
-    const matchedImei = availableImeis.find(
-      (im) => im.imei_1.toLowerCase() === normalized || (im.imei_2 || '').toLowerCase() === normalized || (im.serial_number || '').toLowerCase() === normalized
-    )
-    if (matchedImei) {
-      const prod = products.find((p) => p.id === matchedImei.product_id)
-      if (prod) {
-        addVariantOrBaseToCart(prod, null, matchedImei)
-        showToast(`Added "${prod.name}" (IMEI ${matchedImei.imei_1}) to bill`, 'success')
-        return
+  const cartSectionRef = useRef<HTMLDivElement>(null)
+  const allowNegativeStock = isFeatureEnabled('allow_negative_stock')
+
+  const handleCloseScanner = useCallback(() => setScannerOpen(false), [])
+
+  const handleBarcodeDetected = useCallback(
+    (code: string) => {
+      const normalized = code.trim().toLowerCase()
+      if (!normalized) return
+
+      const matchedImei = availableImeis.find(
+        (im) =>
+          im.imei_1.toLowerCase() === normalized ||
+          (im.imei_2 || '').toLowerCase() === normalized ||
+          (im.serial_number || '').toLowerCase() === normalized
+      )
+      if (matchedImei) {
+        const prod = products.find((p) => p.id === matchedImei.product_id)
+        if (prod) {
+          addVariantOrBaseToCart(prod, null, matchedImei)
+          showToast(`Added "${prod.name}" (IMEI ${matchedImei.imei_1}) to bill`, 'success')
+          return
+        }
       }
-    }
-    const exactMatch = products.find(
-      (p) =>
-        (p.barcode || '').toLowerCase() === normalized ||
-        p.sku.toLowerCase() === normalized ||
-        (p.imei_number || '').toLowerCase() === normalized
-    )
-    if (exactMatch) {
-      addProductToCart(exactMatch)
-      showToast(`Added "${exactMatch.name}" to bill`, 'success')
-    } else {
-      setQuery(code)
-      showToast(`No exact match for "${code}" — showing search results`, 'info')
-    }
+
+      // Check variant barcode / SKU first
+      for (const prod of products) {
+        const matchedVar = (prod.product_variants || []).find(
+          (v) =>
+            v.is_active &&
+            ((v.barcode || '').toLowerCase() === normalized || v.sku.toLowerCase() === normalized)
+        )
+        if (matchedVar) {
+          addVariantOrBaseToCart(prod, matchedVar, null)
+          showToast(`Added "${prod.name}" (${matchedVar.variant_name}) to bill`, 'success')
+          return
+        }
+      }
+
+      const exactMatch = products.find(
+        (p) =>
+          (p.barcode || '').toLowerCase() === normalized ||
+          p.sku.toLowerCase() === normalized ||
+          (p.imei_number || '').toLowerCase() === normalized
+      )
+      if (exactMatch) {
+        addProductToCart(exactMatch)
+        showToast(`Added "${exactMatch.name}" to bill`, 'success')
+      } else {
+        setQuery(code)
+        showToast(`No exact match for "${code}" — showing search results`, 'info')
+      }
+    },
+    [availableImeis, products, addVariantOrBaseToCart, addProductToCart, showToast]
+  )
+
+  const updateCartUnitPrice = (cartKey: string, nextPrice: number) => {
+    const safePrice = Number.isFinite(nextPrice) && nextPrice >= 0 ? nextPrice : 0
+    setCart((prev) => prev.map((c) => (c.key === cartKey ? { ...c, unitPrice: safePrice } : c)))
   }
 
   const updateCartQty = (cartKey: string, nextQty: number) => {
@@ -495,9 +543,16 @@ export function NewSalePage() {
           <PixelCard className="p-3 sm:p-4">
             <PixelInput
               ref={searchInputRef}
-              placeholder="Search phone, accessory, IMEI, SKU…"
+              placeholder="Search phone, accessory, IMEI, SKU, or scan barcode…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && query.trim()) {
+                  e.preventDefault()
+                  handleBarcodeDetected(query.trim())
+                  setQuery('')
+                }
+              }}
               leftIcon={<Search className="h-4 w-4" />}
               rightElement={
                 <button
@@ -521,13 +576,14 @@ export function NewSalePage() {
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {filteredProducts.map((p) => {
-                const inCart = cart.find((c) => c.product.id === p.id)?.quantity ?? 0
-                const disabled = p.quantity <= 0 || inCart >= p.quantity
+                const inCart = cart.filter((c) => c.product.id === p.id).reduce((s, c) => s + c.quantity, 0)
+                const hasActiveVars = (p.product_variants || []).some((v) => v.is_active)
+                const disabled = !allowNegativeStock && !hasActiveVars && (p.quantity <= 0 || inCart >= p.quantity)
                 return (
                   <PixelCard
                     key={p.id}
                     onClick={() => !disabled && addProductToCart(p)}
-                    className={`flex items-center justify-between gap-2.5 p-3 ${p.quantity <= 0 ? 'opacity-60' : ''}`}
+                    className={`flex items-center justify-between gap-2.5 p-3 ${disabled ? 'opacity-60' : ''}`}
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{p.name}</p>
@@ -555,7 +611,7 @@ export function NewSalePage() {
           )}
         </div>
 
-        <div className="lg:col-span-5">
+        <div ref={cartSectionRef} className="lg:col-span-5">
           <form onSubmit={handleCompleteSale}>
             <PixelCard className="sticky top-20 space-y-3 p-3.5 sm:p-4">
               <div className="flex items-center justify-between">
@@ -600,7 +656,17 @@ export function NewSalePage() {
                               )}
                             </p>
                             <p className="text-[11px] text-slate-500">
-                              {formatINR(item.unitPrice)} × {item.quantity} {item.taxRate > 0 ? `+ ${item.taxRate}% tax` : ''}
+                              Selling Rate:
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                aria-label={`Unit price for ${item.product.name}`}
+                                value={item.unitPrice}
+                                onChange={(e) => updateCartUnitPrice(item.key, Number(e.target.value))}
+                                className="ml-1.5 inline-block h-7 w-22 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              />
+                              {item.taxRate > 0 ? ` + ${item.taxRate}% tax` : ''}
                             </p>
                           </div>
                           <button
@@ -676,21 +742,23 @@ export function NewSalePage() {
               )}
 
               <div className="space-y-2.5 border-t border-slate-100 pt-3 dark:border-slate-800">
-                <div className="flex items-end gap-2">
-                  <div className="flex-1">
-                    <PixelSelect label="Customer" value={selectedCustomerId} onChange={(e) => handleSelectCustomer(e.target.value)}>
-                      <option value="">Walk-in / Quick Cash Sale</option>
-                      {customers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} {c.phone ? `(${c.phone})` : ''}
-                        </option>
-                      ))}
-                    </PixelSelect>
-                  </div>
-                  <PixelButton type="button" size="sm" variant="tonal" onClick={() => setQuickCustOpen(true)}>
-                    <Plus className="h-4 w-4" />
-                  </PixelButton>
-                </div>
+                <SearchableSelect
+                  label="Customer"
+                  value={selectedCustomerId}
+                  onChange={handleSelectCustomer}
+                  placeholder="Walk-in / Quick Cash Sale"
+                  searchPlaceholder="Search customer name or phone…"
+                  onAddNew={() => setQuickCustOpen(true)}
+                  addNewLabel="+ Add"
+                  options={[
+                    { value: '', label: 'Walk-in / Quick Cash Sale' },
+                    ...customers.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                      sublabel: c.phone || undefined,
+                    })),
+                  ]}
+                />
                 <div className="grid grid-cols-2 gap-2">
                   <PixelInput
                     placeholder="Customer Name"
@@ -854,9 +922,27 @@ export function NewSalePage() {
         </div>
       </div>
 
+      {cart.length > 0 && (
+        <div className="no-print fixed inset-x-3 bottom-18 z-30 flex items-center justify-between gap-3 rounded-2xl border border-[#0b57d0]/30 bg-[#0b57d0] px-4 py-2.5 text-white shadow-xl lg:hidden">
+          <div className="min-w-0">
+            <p className="text-[11px] opacity-90">
+              {cart.reduce((s, i) => s + i.quantity, 0)} item(s) in bill
+            </p>
+            <p className="text-sm font-bold">{formatINR(totals.totalAmount)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => cartSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="rounded-xl bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0b57d0] shadow-xs cursor-pointer"
+          >
+            View Cart &amp; Checkout
+          </button>
+        </div>
+      )}
+
       <BarcodeScannerModal
         open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
+        onClose={handleCloseScanner}
         onDetected={handleBarcodeDetected}
         title="Scan Barcode or IMEI for Bill"
       />

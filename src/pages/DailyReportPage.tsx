@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Download, Printer } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { Download, FileText, Printer } from 'lucide-react'
+import { jsPDF } from 'jspdf'
 import { apiDownload, apiGet } from '../lib/api'
 import { useShop } from '../context/ShopContext'
+import { useToast } from '../context/ToastContext'
 import {
   downloadTextFile,
   formatINR,
+  formatISTDateTime,
   PAYMENT_METHOD_LABELS,
   roundMoney,
   toCSV,
   toISTDateString,
 } from '../lib/format'
-import type { Sale, ServiceRecord } from '../types/database'
-import { PageHeader, PixelButton, PixelCard, PixelInput } from '../components/ui/PixelComponents'
+import type { Expense, PaymentRecord, Product, Purchase, Sale, SalesReturn, ServiceRecord } from '../types/database'
+import { PageHeader, PaginationBar, PixelBadge, PixelButton, PixelCard, PixelInput } from '../components/ui/PixelComponents'
 
 type ReportMode = 'daily' | 'weekly' | 'monthly' | 'range'
 
@@ -24,6 +28,8 @@ interface AnalyticsPayload {
 
 export function DailyReportPage() {
   const { health, isFeatureEnabled, syncTick } = useShop()
+  const { showToast } = useToast()
+  const navigate = useNavigate()
 
   const [mode, setMode] = useState<ReportMode>('daily')
   const [selectedDay, setSelectedDay] = useState(() => toISTDateString())
@@ -34,16 +40,22 @@ export function DailyReportPage() {
   const [sales, setSales] = useState<Sale[]>([])
   const [unitsSold, setUnitsSold] = useState(0)
   const [services, setServices] = useState<ServiceRecord[]>([])
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [returns, setReturns] = useState<SalesReturn[]>([])
+  const [payments, setPayments] = useState<PaymentRecord[]>([])
+  const [products, setProducts] = useState<Product[]>([])
+  const [purchases, setPurchases] = useState<Purchase[]>([])
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null)
+  const [salesPage, setSalesPage] = useState(1)
   const [loading, setLoading] = useState(true)
 
   const activeRange = useMemo(() => {
     if (mode === 'daily') return { start: selectedDay, end: selectedDay }
     if (mode === 'weekly') {
-      const end = new Date(`${selectedDay}T00:00:00`)
-      const start = new Date(end)
-      start.setDate(start.getDate() - 6)
-      return { start: toISTDateString(start), end: selectedDay }
+      const [y, m, d] = selectedDay.split('-').map(Number)
+      const utcStart = new Date(Date.UTC(y, m - 1, d - 6))
+      const startStr = `${utcStart.getUTCFullYear()}-${String(utcStart.getUTCMonth() + 1).padStart(2, '0')}-${String(utcStart.getUTCDate()).padStart(2, '0')}`
+      return { start: startStr, end: selectedDay }
     }
     if (mode === 'monthly') {
       const [y, m] = selectedMonth.split('-').map(Number)
@@ -60,8 +72,15 @@ export function DailyReportPage() {
     }
     setLoading(true)
     try {
-      const [res, ana] = await Promise.all([
-        apiGet<{ sales: Sale[]; unitsSold: number; services: ServiceRecord[] }>(
+      const [res, ana, prodRes, purRes] = await Promise.all([
+        apiGet<{
+          sales: Sale[]
+          unitsSold: number
+          services: ServiceRecord[]
+          expenses: Expense[]
+          returns: SalesReturn[]
+          payments: PaymentRecord[]
+        }>(
           `/api/reports/summary?start=${encodeURIComponent(activeRange.start)}&end=${encodeURIComponent(activeRange.end)}`
         ),
         isFeatureEnabled('advanced_analytics')
@@ -69,15 +88,25 @@ export function DailyReportPage() {
               `/api/reports/analytics?start=${encodeURIComponent(activeRange.start)}&end=${encodeURIComponent(activeRange.end)}`
             ).catch(() => null)
           : Promise.resolve(null),
+        apiGet<{ products: Product[] }>('/api/products').catch(() => ({ products: [] })),
+        apiGet<{ purchases: Purchase[] }>('/api/purchases').catch(() => ({ purchases: [] })),
       ])
       setSales(res.sales || [])
       setUnitsSold(res.unitsSold || 0)
       setServices(res.services || [])
+      setExpenses(res.expenses || [])
+      setReturns(res.returns || [])
+      setPayments(res.payments || [])
+      setProducts(prodRes.products || [])
+      setPurchases(purRes.purchases || [])
       setAnalytics(ana)
+      setSalesPage(1)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load reports', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok, activeRange, isFeatureEnabled])
+  }, [health.ok, activeRange, isFeatureEnabled, showToast])
 
   useEffect(() => {
     loadReport()
@@ -88,21 +117,29 @@ export function DailyReportPage() {
     const cashCollectedFromSales = roundMoney(sales.reduce((s, r) => s + Number(r.paid_amount ?? r.total_amount ?? 0), 0))
     const unpaidCustomerDues = roundMoney(sales.reduce((s, r) => s + Number(r.balance_due || 0), 0))
     const totalCost = roundMoney(sales.reduce((s, r) => s + Number(r.total_cost || 0), 0))
-    const grossProductProfit = roundMoney(sales.reduce((s, r) => s + Number(r.gross_profit || 0), 0))
+    const returnsTotal = roundMoney(returns.reduce((s, r) => s + Number(r.refund_amount || 0), 0))
+    const expensesTotal = roundMoney(expenses.reduce((s, r) => s + Number(r.amount || 0), 0))
+    const grossProductProfit = roundMoney(sales.reduce((s, r) => s + Number(r.gross_profit || 0), 0) - returnsTotal)
     const totalTax = roundMoney(sales.reduce((s, r) => s + Number(r.tax_amount || 0), 0))
     const totalDiscounts = roundMoney(sales.reduce((s, r) => s + Number(r.discount || 0), 0))
     const serviceIncome = roundMoney(services.reduce((s, r) => s + Number(r.service_charge || 0), 0))
-    const totalRevenue = roundMoney(productRevenue + serviceIncome)
+    const serviceCost = roundMoney(services.reduce((s, r) => s + Number(r.estimated_cost || 0), 0))
+    const totalRevenue = roundMoney(productRevenue + serviceIncome - returnsTotal)
+    const netProfit = roundMoney(grossProductProfit + (serviceIncome - serviceCost) - expensesTotal)
+
+    const periodPurchases = purchases.filter((p) => {
+      const pDate = toISTDateString(new Date(p.purchase_date))
+      return pDate >= activeRange.start && pDate <= activeRange.end
+    })
+    const purchaseTotal = roundMoney(periodPurchases.reduce((s, p) => s + Number(p.total_amount || 0), 0))
+
+    const totalStockValue = roundMoney(products.reduce((s, p) => s + Number(p.purchase_price || 0) * Number(p.quantity || 0), 0))
+    const lowStockCount = products.filter((p) => p.quantity <= p.min_stock_level).length
 
     const paymentBreakdown: Record<string, number> = { cash: 0, upi: 0, card: 0, bank_transfer: 0, other: 0 }
-    for (const s of sales) {
-      const paidNow = Number(s.paid_amount ?? s.total_amount ?? 0)
-      paymentBreakdown[s.payment_method] = roundMoney((paymentBreakdown[s.payment_method] || 0) + paidNow)
-    }
-    for (const sv of services) {
-      if (sv.payment_status === 'paid' || Number(sv.paid_amount || 0) > 0) {
-        const svPaid = sv.payment_status === 'paid' ? Number(sv.service_charge || 0) : Number(sv.paid_amount || 0)
-        paymentBreakdown[sv.payment_method] = roundMoney((paymentBreakdown[sv.payment_method] || 0) + svPaid)
+    for (const p of payments) {
+      if (p.direction === 'in') {
+        paymentBreakdown[p.payment_method] = roundMoney((paymentBreakdown[p.payment_method] || 0) + Number(p.amount || 0))
       }
     }
 
@@ -110,6 +147,13 @@ export function DailyReportPage() {
       totalTransactions: sales.length,
       unitsSold,
       productRevenue,
+      returnsTotal,
+      expensesTotal,
+      netProfit,
+      purchaseCount: periodPurchases.length,
+      purchaseTotal,
+      totalStockValue,
+      lowStockCount,
       cashCollectedFromSales,
       unpaidCustomerDues,
       totalCost,
@@ -120,18 +164,49 @@ export function DailyReportPage() {
       totalDiscounts,
       paymentBreakdown,
     }
-  }, [sales, services, unitsSold])
+  }, [sales, services, expenses, returns, payments, products, purchases, unitsSold, activeRange])
 
   const handleExportCsv = () => {
     const csv = toCSV(sales as unknown as Record<string, unknown>[])
     downloadTextFile(`galaxy-mobiles-report-${activeRange.start}-to-${activeRange.end}.csv`, csv || 'No sales', 'text/csv;charset=utf-8;')
   }
 
-  const handleExportXlsx = () => {
-    apiDownload(
-      `/api/export/sales?format=xlsx&start=${encodeURIComponent(activeRange.start)}&end=${encodeURIComponent(activeRange.end)}`,
-      `galaxy-mobiles-sales-${activeRange.start}-to-${activeRange.end}.xlsx`
-    )
+  const handleExportXlsx = async () => {
+    try {
+      await apiDownload(
+        `/api/export/sales?format=xlsx&start=${encodeURIComponent(activeRange.start)}&end=${encodeURIComponent(activeRange.end)}`,
+        `galaxy-mobiles-sales-${activeRange.start}-to-${activeRange.end}.xlsx`
+      )
+      showToast('Excel sales report downloaded', 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Excel export failed', 'error')
+    }
+  }
+
+  const handleDownloadPdf = () => {
+    const doc = new jsPDF()
+    doc.setFontSize(15)
+    doc.text('GALAXY MOBILES — Business Summary Report', 14, 18)
+    doc.setFontSize(10)
+    doc.text(`Period: ${activeRange.start} to ${activeRange.end} (IST)`, 14, 25)
+    const rows = [
+      ['Net Total Revenue', formatINR(summary.totalRevenue)],
+      ['Product Sales', `${formatINR(summary.productRevenue)} (${summary.totalTransactions} bills)`],
+      ['Service Income', `${formatINR(summary.serviceIncome)} (${services.length} jobs)`],
+      ['Sales Returns', formatINR(summary.returnsTotal)],
+      ['Expenses', formatINR(summary.expensesTotal)],
+      ['Net Profit', formatINR(summary.netProfit)],
+      ['Purchases (Period)', `${formatINR(summary.purchaseTotal)} (${summary.purchaseCount} orders)`],
+      ['Current Inventory Value', `${formatINR(summary.totalStockValue)} (${products.length} items)`],
+    ]
+    let y = 36
+    rows.forEach(([label, val]) => {
+      doc.text(label, 14, y)
+      doc.text(val, 190, y, { align: 'right' })
+      y += 8
+    })
+    doc.save(`galaxy-report-${activeRange.start}-to-${activeRange.end}.pdf`)
+    showToast('Report PDF downloaded', 'success')
   }
 
   return (
@@ -142,15 +217,19 @@ export function DailyReportPage() {
         breadcrumbs={[{ label: 'Reports' }]}
         actions={
           <div className="flex flex-wrap gap-2">
-            <PixelButton variant="secondary" onClick={() => window.print()}>
+            <PixelButton size="sm" variant="tonal" onClick={handleDownloadPdf}>
+              <FileText className="h-4 w-4" />
+              Save PDF
+            </PixelButton>
+            <PixelButton size="sm" variant="secondary" onClick={() => window.print()}>
               <Printer className="h-4 w-4" />
               Print
             </PixelButton>
-            <PixelButton variant="tonal" onClick={handleExportCsv}>
+            <PixelButton size="sm" variant="tonal" onClick={handleExportCsv}>
               <Download className="h-4 w-4" />
               CSV
             </PixelButton>
-            <PixelButton onClick={handleExportXlsx}>
+            <PixelButton size="sm" onClick={handleExportXlsx}>
               <Download className="h-4 w-4" />
               Excel (.xlsx)
             </PixelButton>
@@ -209,9 +288,31 @@ export function DailyReportPage() {
           <p className="mt-1 text-xs text-slate-500">Discounts: {formatINR(summary.totalDiscounts)}</p>
         </PixelCard>
         <PixelCard className="p-5">
-          <p className="text-xs font-semibold uppercase text-emerald-700">Gross Product Profit</p>
-          <p className="mt-1.5 text-2xl font-bold text-emerald-600">{loading ? '—' : formatINR(summary.grossProductProfit)}</p>
-          <p className="mt-1 text-xs text-slate-500">Service Income: {formatINR(summary.serviceIncome)}</p>
+          <p className="text-xs font-semibold uppercase text-emerald-700">Net Profit Summary</p>
+          <p className={`mt-1.5 text-2xl font-bold ${summary.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+            {loading ? '—' : formatINR(summary.netProfit)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Service: {formatINR(summary.serviceIncome)} • Exp: {formatINR(summary.expensesTotal)}
+          </p>
+        </PixelCard>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+        <PixelCard className="p-4">
+          <p className="text-xs font-semibold uppercase text-[var(--pixel-text-muted)]">Stock Valuation</p>
+          <p className="mt-1 text-xl font-bold">{formatINR(summary.totalStockValue)}</p>
+          <p className="mt-0.5 text-xs text-[var(--pixel-text-muted)]">{products.length} active items</p>
+        </PixelCard>
+        <PixelCard className="p-4">
+          <p className="text-xs font-semibold uppercase text-amber-600">Low / Out of Stock</p>
+          <p className="mt-1 text-xl font-bold text-amber-600">{summary.lowStockCount} items</p>
+          <p className="mt-0.5 text-xs text-[var(--pixel-text-muted)]">Check Low Stock alerts to reorder</p>
+        </PixelCard>
+        <PixelCard className="p-4">
+          <p className="text-xs font-semibold uppercase text-[var(--pixel-text-muted)]">Purchases (Period)</p>
+          <p className="mt-1 text-xl font-bold">{formatINR(summary.purchaseTotal)}</p>
+          <p className="mt-0.5 text-xs text-[var(--pixel-text-muted)]">{summary.purchaseCount} supplier order(s)</p>
         </PixelCard>
       </div>
 
@@ -292,6 +393,47 @@ export function DailyReportPage() {
           </PixelCard>
         </div>
       )}
+      <PixelCard className="overflow-hidden">
+        <div className="border-b border-[var(--pixel-border)] px-5 py-3.5 flex items-center justify-between">
+          <h3 className="text-base font-extrabold">Sales History ({sales.length})</h3>
+          <span className="text-xs text-[var(--pixel-text-muted)]">Tap invoice to view / print</span>
+        </div>
+        {sales.length === 0 ? (
+          <p className="px-5 py-6 text-center text-xs text-[var(--pixel-text-muted)]">No completed sales in this period.</p>
+        ) : (
+          <>
+            <div className="divide-y divide-[var(--pixel-border)]">
+              {sales.slice((salesPage - 1) * 15, salesPage * 15).map((s) => (
+                <div
+                  key={s.id}
+                  onClick={() => navigate(`/sales/invoice/${s.id}`)}
+                  className="flex items-center justify-between px-5 py-3 text-xs sm:text-sm hover:bg-[var(--pixel-surface-container)]/50 cursor-pointer"
+                >
+                  <div>
+                    <p className="font-semibold text-[var(--pixel-text)]">
+                      {s.invoice_number} — {s.customer_name || 'Walk-in'}
+                    </p>
+                    <p className="text-[11px] text-[var(--pixel-text-muted)]">{formatISTDateTime(s.sale_date)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-bold">{formatINR(s.total_amount)}</p>
+                    <PixelBadge tone={s.balance_due > 0 ? 'amber' : 'green'}>
+                      {PAYMENT_METHOD_LABELS[s.payment_method] || s.payment_method}
+                    </PixelBadge>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <PaginationBar
+              page={salesPage}
+              totalPages={Math.max(1, Math.ceil(sales.length / 15))}
+              totalItems={sales.length}
+              pageSize={15}
+              onPageChange={setSalesPage}
+            />
+          </>
+        )}
+      </PixelCard>
     </div>
   )
 }

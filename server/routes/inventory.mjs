@@ -304,14 +304,17 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
       if (!b.location_id || !b.product_id) {
         return sendJson(res, 400, { error: 'Location and product are required' })
       }
-      const { data: existing } = await db
+      let existingQuery = db
         .from('location_stock')
         .select('*')
         .eq('shop_id', shopId)
         .eq('location_id', b.location_id)
         .eq('product_id', b.product_id)
-        .is('variant_id', b.variant_id || null)
-        .maybeSingle()
+      existingQuery = b.variant_id
+        ? existingQuery.eq('variant_id', b.variant_id)
+        : existingQuery.is('variant_id', null)
+      const { data: existing, error: existingErr } = await existingQuery.maybeSingle()
+      if (existingErr) throw existingErr
 
       if (existing) {
         const { data, error } = await db
@@ -567,7 +570,9 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
     const start = url.searchParams.get('start')
     const end = url.searchParams.get('end')
     const categoryId = url.searchParams.get('categoryId')
-    const range = istRangeUtc(start, end)
+    const effectiveStart = start || end
+    const effectiveEnd = end || start
+    const range = effectiveStart && effectiveEnd ? istRangeUtc(effectiveStart, effectiveEnd) : null
 
     const DATASET_MAP = {
       products: { table: 'products', dateCol: 'created_at' },
@@ -595,7 +600,7 @@ export async function handleInventoryRoutes({ db, shopId, pathname, method, url,
     let query = db.from(spec.table).select('*').eq('shop_id', shopId).order(spec.dateCol, { ascending: false }).limit(5000)
     if (range) {
       if (spec.isDate) {
-        query = query.gte(spec.dateCol, start).lte(spec.dateCol, end)
+        query = query.gte(spec.dateCol, effectiveStart).lte(spec.dateCol, effectiveEnd)
       } else {
         query = query.gte(spec.dateCol, range.startUtc).lte(spec.dateCol, range.endUtc)
       }

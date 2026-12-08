@@ -28,6 +28,8 @@ export function PaymentsPage() {
   const debouncedSearch = useDebouncedValue(search, 160)
   const [directionFilter, setDirectionFilter] = useState('all')
   const [methodFilter, setMethodFilter] = useState('all')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
   const [page, setPage] = useState(1)
   const pageSize = 25
   const [loading, setLoading] = useState(true)
@@ -38,18 +40,29 @@ export function PaymentsPage() {
       return
     }
     try {
-      const [pRes, sRes] = await Promise.all([
-        apiGetWithCache<{ payments: PaymentRecord[] }>('payments', '/api/payments'),
-        apiGetWithCache<{ sales: Sale[] }>('sales_recent', '/api/sales'),
-      ])
+      const qs = new URLSearchParams({ includeDues: 'true' })
+      if (startDate) qs.set('start', startDate)
+      if (endDate) qs.set('end', endDate)
+      const cacheKey = startDate || endDate ? `payments_${startDate}_${endDate}` : 'payments'
+      const pRes = await apiGetWithCache<{ payments: PaymentRecord[]; dueSales?: Sale[] }>(
+        cacheKey,
+        `/api/payments?${qs.toString()}`
+      )
       setPayments(pRes.data.payments || [])
-      setPartialSales((sRes.data.sales || []).filter((s) => s.status === 'completed' && Number(s.balance_due || 0) > 0))
+      if (pRes.data.dueSales) {
+        setPartialSales(pRes.data.dueSales)
+      } else {
+        const sRes = await apiGetWithCache<{ sales: Sale[] }>('sales_recent', '/api/sales')
+        setPartialSales(
+          (sRes.data.sales || []).filter((s) => s.status === 'completed' && Number(s.balance_due || 0) > 0)
+        )
+      }
     } catch {
       // ignore if offline without cache
     } finally {
       setLoading(false)
     }
-  }, [health.ok, isOnline])
+  }, [health.ok, isOnline, startDate, endDate])
 
   useEffect(() => {
     loadData()
@@ -121,11 +134,13 @@ export function PaymentsPage() {
         </PixelCard>
       </div>
 
-      <PixelCard className="p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <PixelInput placeholder="Search payment notes or type…" value={search} onChange={(e) => setSearch(e.target.value)} leftIcon={<Search className="h-4 w-4" />} />
+      <PixelCard className="p-4 space-y-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="sm:col-span-2 lg:col-span-1">
+            <PixelInput placeholder="Search notes or type…" value={search} onChange={(e) => setSearch(e.target.value)} leftIcon={<Search className="h-4 w-4" />} />
+          </div>
           <PixelSelect value={directionFilter} onChange={(e) => setDirectionFilter(e.target.value)}>
-            <option value="all">All Directions (IN & OUT)</option>
+            <option value="all">All Directions (IN &amp; OUT)</option>
             <option value="in">Money In (Sales / Services)</option>
             <option value="out">Money Out (Purchases / Refunds)</option>
           </PixelSelect>
@@ -137,6 +152,22 @@ export function PaymentsPage() {
             <option value="bank_transfer">Bank Transfer</option>
             <option value="other">Other</option>
           </PixelSelect>
+          <PixelInput type="date" aria-label="Start Date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          <div className="flex items-center gap-2">
+            <PixelInput type="date" aria-label="End Date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            {(startDate || endDate) && (
+              <PixelButton
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setStartDate('')
+                  setEndDate('')
+                }}
+              >
+                Clear
+              </PixelButton>
+            )}
+          </div>
         </div>
       </PixelCard>
 

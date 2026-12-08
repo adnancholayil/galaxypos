@@ -8,6 +8,7 @@ import type { PaymentMethod, Purchase, Supplier } from '../types/database'
 import {
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -43,6 +44,8 @@ export function SuppliersPage() {
   const [payingSup, setPayingSup] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Supplier | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [page, setPage] = useState(1)
+  const pageSize = 24
 
   const loadData = useCallback(async () => {
     if (!health.ok) {
@@ -53,10 +56,12 @@ export function SuppliersPage() {
       const res = await apiGet<{ suppliers: Supplier[]; purchases: Purchase[] }>('/api/suppliers')
       setSuppliers(res.suppliers || [])
       setPurchases(res.purchases || [])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load suppliers', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok])
+  }, [health.ok, showToast])
 
   useEffect(() => {
     loadData()
@@ -85,6 +90,16 @@ export function SuppliersPage() {
         s.address.toLowerCase().includes(q)
     )
   }, [suppliers, search])
+
+  useEffect(() => {
+    setPage(1)
+  }, [search])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const paginated = useMemo(
+    () => filtered.slice((page - 1) * pageSize, page * pageSize),
+    [filtered, page]
+  )
 
   const openModal = (s?: Supplier) => {
     if (s) {
@@ -206,54 +221,59 @@ export function SuppliersPage() {
           description="Add your phone and accessory distributors to track purchase history."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((s) => {
-            const stats = supplierStats[s.id] || { count: 0, total: 0, due: 0, list: [] }
-            return (
-              <PixelCard
-                key={s.id}
-                onClick={() => {
-                  setSelectedSupplier(s)
-                  setPayAmt(stats.due > 0 ? String(stats.due) : '')
-                }}
-                className="flex flex-col justify-between p-5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="truncate text-base font-bold text-slate-900 dark:text-white">{s.name}</h3>
-                    {s.company_name && <p className="text-xs font-semibold text-[#0b57d0]">{s.company_name}</p>}
-                    <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">{s.contact_number || 'No contact'}</p>
-                    {s.gstin && <p className="text-xs text-slate-500">GSTIN: {s.gstin}</p>}
-                    {s.address && <p className="mt-1 text-xs text-slate-500">{s.address}</p>}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {paginated.map((s) => {
+              const stats = supplierStats[s.id] || { count: 0, total: 0, due: 0, list: [] }
+              return (
+                <PixelCard
+                  key={s.id}
+                  onClick={() => {
+                    setSelectedSupplier(s)
+                    setPayAmt(stats.due > 0 ? String(stats.due) : '')
+                  }}
+                  className="flex flex-col justify-between p-5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-base font-bold text-slate-900 dark:text-white">{s.name}</h3>
+                      {s.company_name && <p className="text-xs font-semibold text-[#0b57d0]">{s.company_name}</p>}
+                      <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">{s.contact_number || 'No contact'}</p>
+                      {s.gstin && <p className="text-xs text-slate-500">GSTIN: {s.gstin}</p>}
+                      {s.address && <p className="mt-1 text-xs text-slate-500">{s.address}</p>}
+                    </div>
+                    <div className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => openModal(s)}
+                        className="rounded-full p-2 text-[#1a73e8] hover:bg-blue-50 cursor-pointer"
+                        title="Edit supplier"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(s)}
+                        className="rounded-full p-2 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        title="Delete supplier"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={() => openModal(s)}
-                      className="rounded-full p-1.5 text-[#1a73e8] hover:bg-blue-50 cursor-pointer"
-                      title="Edit supplier"
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(s)}
-                      className="rounded-full p-1.5 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                      title="Delete supplier"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                  <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                    <span className="text-slate-500">
+                      {stats.count} purchases {stats.due > 0 ? <strong className="text-rose-600">• Due {formatINR(stats.due)}</strong> : ''}
+                    </span>
+                    <span className="font-bold text-[#1a73e8]">{formatINR(stats.total)}</span>
                   </div>
-                </div>
-                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-                  <span className="text-slate-500">
-                    {stats.count} purchases {stats.due > 0 ? <strong className="text-rose-600">• Due {formatINR(stats.due)}</strong> : ''}
-                  </span>
-                  <span className="font-bold text-[#1a73e8]">{formatINR(stats.total)}</span>
-                </div>
-              </PixelCard>
-            )
-          })}
+                </PixelCard>
+              )
+            })}
+          </div>
+          <PixelCard className="overflow-hidden">
+            <PaginationBar page={page} totalPages={totalPages} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
+          </PixelCard>
         </div>
       )}
 
@@ -283,6 +303,32 @@ export function SuppliersPage() {
       >
         {selectedSupplier && (
           <div className="space-y-4">
+            <div className="flex flex-wrap gap-2 justify-end">
+              <PixelButton
+                size="sm"
+                variant="tonal"
+                onClick={() => {
+                  const s = selectedSupplier
+                  setSelectedSupplier(null)
+                  openModal(s)
+                }}
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                Edit Supplier
+              </PixelButton>
+              <PixelButton
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  const s = selectedSupplier
+                  setSelectedSupplier(null)
+                  setDeleteTarget(s)
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Supplier
+              </PixelButton>
+            </div>
             {(supplierStats[selectedSupplier.id]?.due ?? 0) > 0 && (
               <form onSubmit={handlePaySupplier} className="rounded-2xl border border-[var(--pixel-border)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-extrabold">

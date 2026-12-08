@@ -338,6 +338,50 @@ export async function handleApiRequest(req, res) {
       }
     }
 
+    const catMatch = pathname.match(/^\/api\/categories\/([0-9a-f-]+)$/i)
+    if (catMatch) {
+      const catId = catMatch[1]
+      if (method === 'PATCH') {
+        const body = await readJsonBody(req)
+        const patch = {}
+        if (body.name !== undefined) {
+          const catName = String(body.name || '').trim()
+          if (!catName) return sendJson(res, 400, { error: 'Category name is required.' })
+          patch.name = catName
+        }
+        if (body.description !== undefined) {
+          patch.description = String(body.description || '').trim()
+        }
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No category changes provided.' })
+        }
+        const { data, error } = await db
+          .from('product_categories')
+          .update(patch)
+          .eq('id', catId)
+          .eq('shop_id', shopId)
+          .select()
+          .maybeSingle()
+        if (error) {
+          if (error.code === '23505') {
+            return sendJson(res, 409, { error: `Category "${patch.name}" already exists.` })
+          }
+          throw error
+        }
+        if (!data) return sendJson(res, 404, { error: 'Category not found' })
+        return sendJson(res, 200, { category: data })
+      }
+      if (method === 'DELETE') {
+        const { error } = await db
+          .from('product_categories')
+          .delete()
+          .eq('id', catId)
+          .eq('shop_id', shopId)
+        if (error) throw error
+        return sendJson(res, 200, { deleted: true })
+      }
+    }
+
     // ------------------------------------------------------------------
     // Products CRUD
     // ------------------------------------------------------------------
@@ -652,6 +696,9 @@ export async function handleApiRequest(req, res) {
             .eq('reference_id', saleId)
             .order('paid_at', { ascending: false }),
         ])
+        if (sRes.error) throw sRes.error
+        if (iRes.error) throw iRes.error
+        if (pRes.error) throw pRes.error
         if (!sRes.data) return sendJson(res, 404, { error: 'Invoice not found' })
         return sendJson(res, 200, {
           sale: sRes.data,
@@ -675,15 +722,44 @@ export async function handleApiRequest(req, res) {
         .eq('id', saleId)
         .eq('shop_id', shopId)
         .maybeSingle()
-      if (sErr || !sale) return sendJson(res, 404, { error: 'Sale not found' })
+      if (sErr) throw sErr
+      if (!sale) return sendJson(res, 404, { error: 'Sale not found' })
       if (sale.status !== 'completed') return sendJson(res, 400, { error: `Sale is already ${sale.status}` })
 
-      const { data: items } = await db.from('sale_items').select('*').eq('sale_id', saleId)
+      // Atomically claim reversal before restocking to prevent double-reversal race conditions
+      const { data: updated, error: uErr } = await db
+        .from('sales')
+        .update({
+          status: targetStatus,
+          payment_status: targetStatus,
+          reversal_reason: reason,
+          reversed_at: new Date().toISOString(),
+        })
+        .eq('id', saleId)
+        .eq('shop_id', shopId)
+        .eq('status', 'completed')
+        .select()
+        .maybeSingle()
+      if (uErr) throw uErr
+      if (!updated) return sendJson(res, 409, { error: 'Sale was already reversed.' })
+
+      const { data: items, error: itemsErr } = await db
+        .from('sale_items')
+        .select('*')
+        .eq('sale_id', saleId)
+        .eq('shop_id', shopId)
+      if (itemsErr) throw itemsErr
+
       for (const item of items || []) {
-        const { data: prod } = await db.from('products').select('*').eq('id', item.product_id).single()
+        const { data: prod } = await db
+          .from('products')
+          .select('*')
+          .eq('id', item.product_id)
+          .eq('shop_id', shopId)
+          .maybeSingle()
         if (prod) {
-          const newQty = prod.quantity + item.quantity
-          await db.from('products').update({ quantity: newQty }).eq('id', prod.id)
+          const newQty = Number(prod.quantity || 0) + Number(item.quantity || 0)
+          await db.from('products').update({ quantity: newQty }).eq('id', prod.id).eq('shop_id', shopId)
           await db.from('stock_movements').insert({
             shop_id: shopId,
             product_id: prod.id,
@@ -696,27 +772,38 @@ export async function handleApiRequest(req, res) {
             reason: `Reversal (${targetStatus}) of ${sale.invoice_number}: ${reason}`,
           })
         }
+        if (item.variant_id) {
+          const { data: variant } = await db
+            .from('product_variants')
+            .select('id, quantity')
+            .eq('id', item.variant_id)
+            .eq('shop_id', shopId)
+            .maybeSingle()
+          if (variant) {
+            await db
+              .from('product_variants')
+              .update({ quantity: Number(variant.quantity || 0) + Number(item.quantity || 0) })
+              .eq('id', variant.id)
+              .eq('shop_id', shopId)
+          }
+        }
+        if (item.imei) {
+          await db
+            .from('product_imeis')
+            .update({ status: 'available', sale_id: null, sold_at: null })
+            .eq('shop_id', shopId)
+            .eq('imei_1', item.imei)
+            .eq('sale_id', saleId)
+        }
       }
 
-      const { data: updated, error: uErr } = await db
-        .from('sales')
-        .update({
-          status: targetStatus,
-          payment_status: targetStatus,
-          reversal_reason: reason,
-          reversed_at: new Date().toISOString(),
-        })
-        .eq('id', saleId)
-        .select()
-        .single()
-      if (uErr) throw uErr
-
-      if (Number(sale.paid_amount || sale.total_amount) > 0) {
+      const paidAmt = roundMoney(sale.paid_amount ?? 0)
+      if (paidAmt > 0) {
         await db.from('payments').insert({
           shop_id: shopId,
           reference_type: 'sale_reversal',
           reference_id: saleId,
-          amount: Number(sale.paid_amount || sale.total_amount),
+          amount: paidAmt,
           payment_method: sale.payment_method,
           payment_status: targetStatus,
           direction: 'out',
@@ -750,6 +837,7 @@ export async function handleApiRequest(req, res) {
         .from('sales')
         .update({ paid_amount: nextPaid, balance_due: nextBalance, payment_status: nextStatus })
         .eq('id', saleId)
+        .eq('shop_id', shopId)
         .select()
         .single()
       if (uErr) throw uErr
@@ -847,30 +935,170 @@ export async function handleApiRequest(req, res) {
     }
 
     const purchaseMatch = pathname.match(/^\/api\/purchases\/([0-9a-f-]+)$/i)
-    if (purchaseMatch && method === 'DELETE') {
+    if (purchaseMatch) {
       const purId = purchaseMatch[1]
-      const { data: items } = await db.from('purchase_items').select('*').eq('purchase_id', purId)
-      for (const item of items || []) {
-        const { data: prod } = await db.from('products').select('*').eq('id', item.product_id).single()
-        if (prod && prod.quantity >= item.quantity) {
-          const nextQty = prod.quantity - item.quantity
-          await db.from('products').update({ quantity: nextQty }).eq('id', prod.id)
-          await db.from('stock_movements').insert({
+      if (method === 'GET') {
+        const [pRes, iRes, payRes] = await Promise.all([
+          db.from('purchases').select('*').eq('id', purId).eq('shop_id', shopId).maybeSingle(),
+          db.from('purchase_items').select('*').eq('purchase_id', purId).eq('shop_id', shopId),
+          db
+            .from('payments')
+            .select('*')
+            .eq('shop_id', shopId)
+            .eq('reference_type', 'purchase')
+            .eq('reference_id', purId)
+            .order('paid_at', { ascending: false }),
+        ])
+        if (pRes.error) throw pRes.error
+        if (iRes.error) throw iRes.error
+        if (payRes.error) throw payRes.error
+        if (!pRes.data) return sendJson(res, 404, { error: 'Purchase order not found' })
+        return sendJson(res, 200, { purchase: pRes.data, items: iRes.data || [], payments: payRes.data || [] })
+      }
+      if (method === 'PATCH') {
+        const b = await readJsonBody(req)
+        const { data: existing, error: exErr } = await db
+          .from('purchases')
+          .select('*')
+          .eq('id', purId)
+          .eq('shop_id', shopId)
+          .maybeSingle()
+        if (exErr) throw exErr
+        if (!existing) return sendJson(res, 404, { error: 'Purchase order not found' })
+
+        const subtotal = roundMoney(existing.subtotal ?? 0)
+        const discount = b.discount !== undefined ? roundMoney(b.discount) : roundMoney(existing.discount ?? 0)
+        const additional =
+          b.additional_charges !== undefined
+            ? roundMoney(b.additional_charges)
+            : roundMoney(existing.additional_charges ?? 0)
+        const total = roundMoney(Math.max(subtotal - discount + additional, 0))
+        const paid = b.paid_amount !== undefined ? roundMoney(Math.min(Math.max(Number(b.paid_amount), 0), total)) : roundMoney(existing.paid_amount ?? 0)
+        const balance = roundMoney(Math.max(total - paid, 0))
+        const payStatus =
+          b.payment_status !== undefined
+            ? String(b.payment_status)
+            : balance === 0
+              ? 'paid'
+              : paid > 0
+                ? 'partial'
+                : 'unpaid'
+
+        let supplierName = b.supplier_name !== undefined ? String(b.supplier_name).trim() : existing.supplier_name
+        if (b.supplier_id !== undefined && b.supplier_id && b.supplier_id !== existing.supplier_id) {
+          const { data: sup } = await db
+            .from('suppliers')
+            .select('name')
+            .eq('id', b.supplier_id)
+            .eq('shop_id', shopId)
+            .maybeSingle()
+          if (sup?.name) supplierName = sup.name
+        }
+
+        const { data: updated, error: uErr } = await db
+          .from('purchases')
+          .update({
+            ...(b.supplier_id !== undefined ? { supplier_id: b.supplier_id || null } : {}),
+            ...(supplierName !== undefined ? { supplier_name: supplierName } : {}),
+            ...(b.invoice_number !== undefined ? { invoice_number: String(b.invoice_number).trim() } : {}),
+            ...(b.purchase_date !== undefined ? { purchase_date: b.purchase_date } : {}),
+            discount,
+            additional_charges: additional,
+            total_amount: total,
+            paid_amount: paid,
+            balance_due: balance,
+            payment_status: payStatus,
+            ...(b.payment_method !== undefined ? { payment_method: b.payment_method } : {}),
+            ...(b.notes !== undefined ? { notes: String(b.notes).trim() } : {}),
+          })
+          .eq('id', purId)
+          .eq('shop_id', shopId)
+          .select()
+          .single()
+        if (uErr) throw uErr
+
+        const prevPaid = roundMoney(existing.paid_amount ?? 0)
+        const deltaPaid = roundMoney(paid - prevPaid)
+        if (deltaPaid > 0) {
+          await db.from('payments').insert({
             shop_id: shopId,
-            product_id: prod.id,
-            movement_type: 'adjustment_out',
-            quantity_change: -item.quantity,
-            quantity_before: prod.quantity,
-            quantity_after: nextQty,
-            reference_type: 'purchase_delete',
+            reference_type: 'purchase',
             reference_id: purId,
-            reason: 'Deleted purchase order',
+            amount: deltaPaid,
+            payment_method: b.payment_method || existing.payment_method || 'bank_transfer',
+            payment_status: payStatus,
+            direction: 'out',
+            notes: `Updated purchase payment ${updated.invoice_number}`,
           })
         }
+
+        return sendJson(res, 200, { purchase: updated })
       }
-      const { error } = await db.from('purchases').delete().eq('id', purId).eq('shop_id', shopId)
-      if (error) throw error
-      return sendJson(res, 200, { deleted: true })
+      if (method === 'DELETE') {
+        const { data: items, error: itemsErr } = await db
+          .from('purchase_items')
+          .select('*')
+          .eq('purchase_id', purId)
+          .eq('shop_id', shopId)
+        if (itemsErr) throw itemsErr
+
+        for (const item of items || []) {
+          const { data: prod } = await db
+            .from('products')
+            .select('*')
+            .eq('id', item.product_id)
+            .eq('shop_id', shopId)
+            .maybeSingle()
+          if (prod) {
+            const deductQty = Math.min(Number(item.quantity || 0), Math.max(Number(prod.quantity || 0), 0))
+            if (deductQty > 0) {
+              const nextQty = prod.quantity - deductQty
+              await db.from('products').update({ quantity: nextQty }).eq('id', prod.id).eq('shop_id', shopId)
+              await db.from('stock_movements').insert({
+                shop_id: shopId,
+                product_id: prod.id,
+                movement_type: 'adjustment_out',
+                quantity_change: -deductQty,
+                quantity_before: prod.quantity,
+                quantity_after: nextQty,
+                reference_type: 'purchase_delete',
+                reference_id: purId,
+                reason: 'Deleted purchase order',
+              })
+            }
+          }
+          if (item.variant_id) {
+            const { data: v } = await db
+              .from('product_variants')
+              .select('id, quantity')
+              .eq('id', item.variant_id)
+              .eq('shop_id', shopId)
+              .maybeSingle()
+            if (v) {
+              const nextVQty = Math.max(Number(v.quantity || 0) - Number(item.quantity || 0), 0)
+              await db.from('product_variants').update({ quantity: nextVQty }).eq('id', v.id).eq('shop_id', shopId)
+            }
+          }
+        }
+
+        await db
+          .from('product_imeis')
+          .delete()
+          .eq('purchase_id', purId)
+          .eq('shop_id', shopId)
+          .eq('status', 'available')
+
+        await db
+          .from('payments')
+          .delete()
+          .eq('reference_type', 'purchase')
+          .eq('reference_id', purId)
+          .eq('shop_id', shopId)
+
+        const { error } = await db.from('purchases').delete().eq('id', purId).eq('shop_id', shopId)
+        if (error) throw error
+        return sendJson(res, 200, { deleted: true })
+      }
     }
 
     // ------------------------------------------------------------------
@@ -975,22 +1203,37 @@ export async function handleApiRequest(req, res) {
       const supId = supMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
+        const patch = {
+          ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
+          ...(b.company_name !== undefined ? { company_name: String(b.company_name).trim() } : {}),
+          ...(b.gstin !== undefined ? { gstin: String(b.gstin).trim() } : {}),
+          ...(b.contact_number !== undefined ? { contact_number: String(b.contact_number).trim() } : {}),
+          ...(b.email !== undefined ? { email: String(b.email).trim() } : {}),
+          ...(b.address !== undefined ? { address: String(b.address).trim() } : {}),
+          ...(b.notes !== undefined ? { notes: String(b.notes).trim() } : {}),
+        }
+        if (patch.name !== undefined && !patch.name) {
+          return sendJson(res, 400, { error: 'Supplier name is required.' })
+        }
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No supplier fields provided to update.' })
+        }
         const { data, error } = await db
           .from('suppliers')
-          .update({
-            ...(b.name !== undefined ? { name: String(b.name).trim() } : {}),
-            ...(b.company_name !== undefined ? { company_name: String(b.company_name).trim() } : {}),
-            ...(b.gstin !== undefined ? { gstin: String(b.gstin).trim() } : {}),
-            ...(b.contact_number !== undefined ? { contact_number: String(b.contact_number).trim() } : {}),
-            ...(b.email !== undefined ? { email: String(b.email).trim() } : {}),
-            ...(b.address !== undefined ? { address: String(b.address).trim() } : {}),
-            ...(b.notes !== undefined ? { notes: String(b.notes).trim() } : {}),
-          })
+          .update(patch)
           .eq('id', supId)
           .eq('shop_id', shopId)
           .select()
-          .single()
+          .maybeSingle()
         if (error) throw error
+        if (!data) return sendJson(res, 404, { error: 'Supplier not found' })
+        if (patch.name) {
+          await db
+            .from('purchases')
+            .update({ supplier_name: patch.name })
+            .eq('supplier_id', supId)
+            .eq('shop_id', shopId)
+        }
         return sendJson(res, 200, { supplier: data })
       }
       if (method === 'DELETE') {
@@ -1157,6 +1400,15 @@ export async function handleApiRequest(req, res) {
       const jobId = jobMatch[1]
       if (method === 'PATCH') {
         const b = await readJsonBody(req)
+        const { data: prevJob, error: prevErr } = await db
+          .from('service_records')
+          .select('*')
+          .eq('id', jobId)
+          .eq('shop_id', shopId)
+          .maybeSingle()
+        if (prevErr) throw prevErr
+        if (!prevJob) return sendJson(res, 404, { error: 'Repair job not found' })
+
         const patch = {}
         const strFields = [
           'customer_name',
@@ -1194,6 +1446,22 @@ export async function handleApiRequest(req, res) {
           .single()
         if (error) throw error
 
+        const prevPaid = roundMoney(prevJob.paid_amount ?? 0)
+        const nextPaid = roundMoney(data.paid_amount ?? 0)
+        const deltaPaid = roundMoney(nextPaid - prevPaid)
+        if (deltaPaid > 0) {
+          await db.from('payments').insert({
+            shop_id: shopId,
+            reference_type: 'service',
+            reference_id: data.id,
+            amount: deltaPaid,
+            payment_method: data.payment_method || 'cash',
+            payment_status: data.payment_status || 'paid',
+            direction: 'in',
+            notes: `Service ${data.job_number}: ${data.service_name} (${data.mobile_model})`,
+          })
+        }
+
         if ((data.status === 'completed' || data.status === 'delivered') && !data.parts_deducted) {
           try {
             await db.rpc('pos_deduct_repair_parts', { p_shop_id: shopId, p_job_id: data.id })
@@ -1204,6 +1472,12 @@ export async function handleApiRequest(req, res) {
         return sendJson(res, 200, { job: data })
       }
       if (method === 'DELETE') {
+        await db
+          .from('payments')
+          .delete()
+          .eq('reference_type', 'service')
+          .eq('reference_id', jobId)
+          .eq('shop_id', shopId)
         const { error } = await db.from('service_records').delete().eq('id', jobId).eq('shop_id', shopId)
         if (error) throw error
         return sendJson(res, 200, { deleted: true })
@@ -1279,13 +1553,39 @@ export async function handleApiRequest(req, res) {
     // ------------------------------------------------------------------
     if (pathname === '/api/payments') {
       if (method === 'GET') {
-        const { data, error } = await db
+        const start = url.searchParams.get('start')
+        const end = url.searchParams.get('end')
+        const refType = url.searchParams.get('reference_type')
+        const includeDues = url.searchParams.get('includeDues') === 'true'
+        let query = db
           .from('payments')
           .select('*')
           .eq('shop_id', shopId)
           .order('paid_at', { ascending: false })
-          .limit(200)
+          .limit(500)
+        if (start || end) {
+          const sDate = start || end
+          const eDate = end || start
+          const { startUtc, endUtc } = istRangeUtc(sDate, eDate)
+          query = query.gte('paid_at', startUtc).lte('paid_at', endUtc)
+        }
+        if (refType && refType !== 'all') {
+          query = query.eq('reference_type', refType)
+        }
+        const { data, error } = await query
         if (error) throw error
+        if (includeDues) {
+          const { data: duesData, error: duesErr } = await db
+            .from('sales')
+            .select('*')
+            .eq('shop_id', shopId)
+            .eq('status', 'completed')
+            .gt('balance_due', 0)
+            .order('sale_date', { ascending: false })
+            .limit(300)
+          if (duesErr) throw duesErr
+          return sendJson(res, 200, { payments: data || [], dueSales: duesData || [] })
+        }
         return sendJson(res, 200, { payments: data || [] })
       }
     }
@@ -1386,7 +1686,7 @@ export async function handleApiRequest(req, res) {
           .from('service_records')
           .select('*')
           .eq('shop_id', shopId)
-          .eq('status', 'completed')
+          .in('status', ['completed', 'delivered'])
           .gte('service_date', startUtc)
           .lte('service_date', endUtc),
         db
@@ -1409,13 +1709,21 @@ export async function handleApiRequest(req, res) {
           .lte('paid_at', endUtc),
       ])
 
+      if (salesRes.error) throw salesRes.error
+      if (servicesRes.error) throw servicesRes.error
+      if (expensesRes.error) throw expensesRes.error
+      if (returnsRes.error) throw returnsRes.error
+      if (paymentsRes.error) throw paymentsRes.error
+
       const completedSales = salesRes.data || []
       let unitsSold = 0
       if (completedSales.length > 0) {
-        const { data: itemsData } = await db
+        const { data: itemsData, error: itemsErr } = await db
           .from('sale_items')
           .select('quantity')
+          .eq('shop_id', shopId)
           .in('sale_id', completedSales.map((s) => s.id))
+        if (itemsErr) throw itemsErr
         unitsSold = (itemsData || []).reduce((s, r) => s + Number(r.quantity || 0), 0)
       }
 
@@ -1724,13 +2032,229 @@ export async function handleApiRequest(req, res) {
       })
     }
 
+    // ------------------------------------------------------------------
+    // Home Page Orders / To-Do Management (with 7-day history cleanup)
+    // ------------------------------------------------------------------
+    if (pathname === '/api/orders') {
+      const missingOrdersTable = (err) =>
+        err && (err.code === '42P01' || err.code === 'PGRST205' || String(err.message || '').includes('shop_orders'))
+
+      if (method === 'GET') {
+        const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+        const { error: cleanupErr } = await db
+          .from('shop_orders')
+          .delete()
+          .eq('shop_id', shopId)
+          .eq('status', 'ordered')
+          .lt('ordered_at', sevenDaysAgo)
+        if (cleanupErr) {
+          if (missingOrdersTable(cleanupErr)) {
+            return sendJson(res, 200, { orders: [], history: [], migrationRequired: true })
+          }
+          throw cleanupErr
+        }
+
+        const { data, error } = await db
+          .from('shop_orders')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('created_at', { ascending: false })
+          .limit(200)
+        if (error) {
+          if (missingOrdersTable(error)) {
+            return sendJson(res, 200, { orders: [], history: [], migrationRequired: true })
+          }
+          throw error
+        }
+        const rows = data || []
+        const pending = rows.filter((r) => r.status === 'pending')
+        const history = rows
+          .filter((r) => r.status === 'ordered' && (!r.ordered_at || r.ordered_at >= sevenDaysAgo))
+          .sort((a, b) => new Date(b.ordered_at || b.updated_at).getTime() - new Date(a.ordered_at || a.updated_at).getTime())
+        return sendJson(res, 200, { orders: pending, history, migrationRequired: false })
+      }
+      if (method === 'POST') {
+        const b = await readJsonBody(req)
+        const itemName = String(b.item_name || '').trim()
+        if (!itemName) return sendJson(res, 400, { error: 'Product / item name is required.' })
+        const qty = Math.max(Math.floor(Number(b.quantity || 1)), 1)
+        const { data, error } = await db
+          .from('shop_orders')
+          .insert({
+            shop_id: shopId,
+            item_name: itemName,
+            customer_name: String(b.customer_name || '').trim(),
+            customer_phone: String(b.customer_phone || '').trim(),
+            quantity: qty,
+            notes: String(b.notes || '').trim(),
+            status: 'pending',
+          })
+          .select()
+          .single()
+        if (error) {
+          if (missingOrdersTable(error)) {
+            return sendJson(res, 503, { error: 'Run migration 0007_audit_fixes_and_orders.sql in Supabase SQL Editor to enable Orders.' })
+          }
+          throw error
+        }
+        return sendJson(res, 201, { order: data })
+      }
+    }
+
+    const orderMatch = pathname.match(/^\/api\/orders\/([0-9a-f-]+)$/i)
+    if (orderMatch) {
+      const orderId = orderMatch[1]
+      if (method === 'PATCH') {
+        const b = await readJsonBody(req)
+        const patch = { updated_at: new Date().toISOString() }
+        if (b.item_name !== undefined) {
+          const itemName = String(b.item_name || '').trim()
+          if (!itemName) return sendJson(res, 400, { error: 'Product / item name is required.' })
+          patch.item_name = itemName
+        }
+        if (b.customer_name !== undefined) patch.customer_name = String(b.customer_name || '').trim()
+        if (b.customer_phone !== undefined) patch.customer_phone = String(b.customer_phone || '').trim()
+        if (b.quantity !== undefined) patch.quantity = Math.max(Math.floor(Number(b.quantity || 1)), 1)
+        if (b.notes !== undefined) patch.notes = String(b.notes || '').trim()
+        if (b.status !== undefined) {
+          if (b.status === 'ordered') {
+            patch.status = 'ordered'
+            patch.ordered_at = new Date().toISOString()
+          } else {
+            patch.status = 'pending'
+            patch.ordered_at = null
+          }
+        }
+        const { data, error } = await db
+          .from('shop_orders')
+          .update(patch)
+          .eq('id', orderId)
+          .eq('shop_id', shopId)
+          .select()
+          .maybeSingle()
+        if (error) throw error
+        if (!data) return sendJson(res, 404, { error: 'Order not found' })
+        return sendJson(res, 200, { order: data })
+      }
+      if (method === 'DELETE') {
+        const { error } = await db.from('shop_orders').delete().eq('id', orderId).eq('shop_id', shopId)
+        if (error) throw error
+        return sendJson(res, 200, { deleted: true })
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Dynamic Catalog Options (Brands, Models, Accessory Types)
+    // ------------------------------------------------------------------
+    if (pathname === '/api/catalog-options') {
+      const missingOptionsTable = (err) =>
+        err && (err.code === '42P01' || err.code === 'PGRST205' || String(err.message || '').includes('catalog_options'))
+
+      if (method === 'GET') {
+        const optionType = url.searchParams.get('type')
+        let query = db
+          .from('catalog_options')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('name')
+        if (optionType && optionType !== 'all') {
+          query = query.eq('option_type', optionType)
+        }
+        const { data, error } = await query
+        if (error) {
+          if (missingOptionsTable(error)) {
+            const { data: prodRows } = await db
+              .from('products')
+              .select('brand, model, accessory_type')
+              .eq('shop_id', shopId)
+            const fallback = []
+            const seen = new Set()
+            for (const p of prodRows || []) {
+              const addOpt = (t, n, pb = '') => {
+                const name = String(n || '').trim()
+                if (!name || seen.has(`${t}:${name.toLowerCase()}`)) return
+                seen.add(`${t}:${name.toLowerCase()}`)
+                fallback.push({ id: `${t}-${name}`, option_type: t, name, parent_brand: pb, is_active: true })
+              }
+              addOpt('brand', p.brand)
+              addOpt('model', p.model, p.brand || '')
+              addOpt('accessory_type', p.accessory_type)
+            }
+            return sendJson(res, 200, { options: fallback, migrationRequired: true })
+          }
+          throw error
+        }
+        return sendJson(res, 200, { options: data || [], migrationRequired: false })
+      }
+      if (method === 'POST') {
+        const b = await readJsonBody(req)
+        const optionType = ['brand', 'model', 'accessory_type'].includes(b.option_type) ? b.option_type : 'model'
+        const name = String(b.name || '').trim()
+        if (!name) return sendJson(res, 400, { error: 'Option name is required.' })
+        const { data, error } = await db
+          .from('catalog_options')
+          .insert({
+            shop_id: shopId,
+            option_type: optionType,
+            name,
+            parent_brand: String(b.parent_brand || '').trim(),
+            is_active: b.is_active !== false,
+          })
+          .select()
+          .single()
+        if (error) {
+          if (missingOptionsTable(error)) {
+            return sendJson(res, 503, { error: 'Run migration 0007_audit_fixes_and_orders.sql in Supabase SQL Editor to manage Brands & Models.' })
+          }
+          if (error.code === '23505') return sendJson(res, 409, { error: `"${name}" already exists.` })
+          throw error
+        }
+        return sendJson(res, 201, { option: data })
+      }
+    }
+
+    const optMatch = pathname.match(/^\/api\/catalog-options\/([0-9a-f-]+)$/i)
+    if (optMatch) {
+      const optId = optMatch[1]
+      if (method === 'PATCH') {
+        const b = await readJsonBody(req)
+        const patch = { updated_at: new Date().toISOString() }
+        if (b.name !== undefined) {
+          const n = String(b.name || '').trim()
+          if (!n) return sendJson(res, 400, { error: 'Name is required.' })
+          patch.name = n
+        }
+        if (b.parent_brand !== undefined) patch.parent_brand = String(b.parent_brand || '').trim()
+        if (b.is_active !== undefined) patch.is_active = Boolean(b.is_active)
+        const { data, error } = await db
+          .from('catalog_options')
+          .update(patch)
+          .eq('id', optId)
+          .eq('shop_id', shopId)
+          .select()
+          .maybeSingle()
+        if (error) {
+          if (error.code === '23505') return sendJson(res, 409, { error: `"${patch.name}" already exists.` })
+          throw error
+        }
+        if (!data) return sendJson(res, 404, { error: 'Option not found' })
+        return sendJson(res, 200, { option: data })
+      }
+      if (method === 'DELETE') {
+        const { error } = await db.from('catalog_options').delete().eq('id', optId).eq('shop_id', shopId)
+        if (error) throw error
+        return sendJson(res, 200, { deleted: true })
+      }
+    }
+
     return sendJson(res, 404, { error: `API endpoint not found: ${method} ${pathname}` })
   } catch (err) {
     console.error(`[Galaxy POS API Error] ${method} ${pathname}:`, err?.code || '', extractErrorMessage(err, 'Internal server error'))
     let status = err?.statusCode || 500
     if (status === 500 && err && typeof err === 'object') {
       if (err.code === '23505') status = 409
-      else if (err.code === '23503' || err.code === '22P02' || err.code === '23514') status = 400
+      else if (err.code === 'PGRST116') status = 404
+      else if (err.code === '23503' || err.code === '22P02' || err.code === '23514' || err.code === 'P0001') status = 400
     }
     return sendJson(res, status, {
       error: extractErrorMessage(err, 'Internal server error'),

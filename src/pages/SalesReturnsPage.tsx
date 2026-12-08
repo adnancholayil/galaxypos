@@ -52,10 +52,14 @@ export function SalesReturnsPage() {
       setReturns(rRes.returns || [])
       setSales((sRes.sales || []).filter((s) => s.status === 'completed'))
       setProducts(pRes.products || [])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load sales returns', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok])
+  }, [health.ok, showToast])
+
+  const [saleLineItems, setSaleLineItems] = useState<SaleItem[]>([])
 
   useEffect(() => {
     loadData()
@@ -63,9 +67,11 @@ export function SalesReturnsPage() {
 
   const handleSelectSale = async (saleId: string) => {
     setSelectedSaleId(saleId)
+    setSaleLineItems([])
     if (!saleId) return
     try {
       const res = await apiGet<{ items: SaleItem[] }>(`/api/sales/${saleId}`)
+      setSaleLineItems(res.items || [])
       const first = res.items?.[0]
       if (first) {
         setProductId(first.product_id)
@@ -190,14 +196,36 @@ export function SalesReturnsPage() {
               </option>
             ))}
           </PixelSelect>
+          {saleLineItems.length > 0 && (
+            <PixelSelect
+              label="Invoice Line Item"
+              value={productId}
+              onChange={(e) => {
+                const picked = saleLineItems.find((li) => li.product_id === e.target.value)
+                if (picked) {
+                  setProductId(picked.product_id)
+                  setQuantity(String(picked.quantity))
+                  setUnitPrice(String(picked.unit_price))
+                }
+              }}
+            >
+              {saleLineItems.map((li) => (
+                <option key={li.id} value={li.product_id}>
+                  {li.product_name} × {li.quantity} ({formatINR(li.unit_price)})
+                </option>
+              ))}
+            </PixelSelect>
+          )}
           <PixelSelect
             label="Returned Product *"
             value={productId}
             onChange={(e) => {
               const id = e.target.value
               setProductId(id)
+              const fromInvoice = saleLineItems.find((li) => li.product_id === id)
               const p = products.find((x) => x.id === id)
-              if (p) setUnitPrice(String(p.selling_price))
+              if (fromInvoice) setUnitPrice(String(fromInvoice.unit_price))
+              else if (p) setUnitPrice(String(p.selling_price))
             }}
             required
           >
@@ -230,8 +258,14 @@ export function SalesReturnsPage() {
             <option value="other">Other</option>
           </PixelSelect>
           <PixelTextarea label="Return Reason *" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} required />
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} className="h-4 w-4 accent-[#1a73e8]" />
+          <label className={`flex items-center gap-2 text-sm font-medium ${conditionStatus === 'damaged' ? 'opacity-50' : ''}`}>
+            <input
+              type="checkbox"
+              disabled={conditionStatus === 'damaged'}
+              checked={conditionStatus === 'damaged' ? false : restock}
+              onChange={(e) => setRestock(e.target.checked)}
+              className="h-4 w-4 accent-[#1a73e8]"
+            />
             Add returned item back into active stock
           </label>
           <PixelInput label="Additional Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />

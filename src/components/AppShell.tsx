@@ -291,7 +291,7 @@ export function AppShell() {
     searchResults.services.length > 0
 
   return (
-    <div className="flex min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-[var(--pixel-bg)] text-[var(--pixel-text)] lg:h-[100dvh] lg:overflow-hidden">
+    <div className="print-root-reset flex min-h-[100dvh] w-full max-w-[100vw] overflow-x-clip bg-[var(--pixel-bg)] text-[var(--pixel-text)] lg:h-[100dvh] lg:overflow-hidden">
       {/* Desktop Pixel Material You Sidebar */}
       <aside
         className={`no-print hidden shrink-0 flex-col border-r border-[var(--pixel-border)] bg-[var(--pixel-surface)] transition-all duration-200 lg:flex lg:h-full ${
@@ -425,7 +425,7 @@ export function AppShell() {
                   }
                 }}
                 placeholder="Search options, products, IMEI…"
-                className="h-9 sm:h-10 w-full min-w-0 rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] pl-9 pr-8 text-xs sm:text-sm font-normal text-[var(--pixel-text)] placeholder:text-[var(--pixel-text-muted)] focus:border-[#0b57d0] focus:bg-[var(--pixel-surface)] focus:outline-none dark:focus:border-[#a8c7fa]"
+                className="h-9 sm:h-10 w-full min-w-0 rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] pl-9 pr-8 text-base sm:text-sm font-normal text-[var(--pixel-text)] placeholder:text-[var(--pixel-text-muted)] focus:border-[#0b57d0] focus:bg-[var(--pixel-surface)] focus:outline-none dark:focus:border-[#a8c7fa]"
               />
               {globalQuery && (
                 <button
@@ -750,7 +750,7 @@ export function AppShell() {
         )}
 
         {/* Full-Width Scrollable Viewport Content */}
-        <main className="w-full flex-1 overflow-y-auto px-3 pb-20 pt-3 sm:px-5 lg:px-7 lg:pb-6">
+        <main className="print-root-reset w-full flex-1 overflow-y-auto px-3 pb-24 pt-3 sm:px-5 lg:px-7 lg:pb-6">
           <Suspense fallback={<PageSkeleton />}>
             <Outlet />
           </Suspense>
@@ -797,12 +797,12 @@ export function AppShell() {
       )}
 
       {/* Mobile Pixel Material 3 Bottom Navigation Bar: Home, Stock, Sales, Services, More */}
-      <nav className="no-print safe-bottom fixed inset-x-0 bottom-0 z-20 flex h-15 items-center justify-around border-t border-[var(--pixel-border)] bg-[var(--pixel-surface)]/95 px-1.5 backdrop-blur-md lg:hidden">
+      <nav className="no-print safe-bottom fixed inset-x-0 bottom-0 z-20 flex min-h-15 items-center justify-around border-t border-[var(--pixel-border)] bg-[var(--pixel-surface)]/95 px-1 pt-1 backdrop-blur-md lg:hidden">
         <NavLink
           to="/"
           end
           className={({ isActive }) =>
-            `flex flex-col items-center gap-0.5 px-2.5 py-1 text-[10px] font-medium ${
+            `flex flex-1 min-w-0 flex-col items-center gap-0.5 px-1 py-1 text-[10px] font-medium ${
               isActive ? 'text-[#0b57d0] dark:text-[#a8c7fa]' : 'text-[var(--pixel-text-muted)]'
             }`
           }
@@ -812,7 +812,7 @@ export function AppShell() {
               <span className={`rounded-full px-3.5 py-0.5 ${isActive ? 'bg-[#d3e3fd] dark:bg-[#004a77]' : ''}`}>
                 <LayoutGrid className="h-4.5 w-4.5" />
               </span>
-              <span>Home</span>
+              <span className="truncate">Home</span>
             </>
           )}
         </NavLink>
@@ -820,7 +820,7 @@ export function AppShell() {
         <NavLink
           to="/stock"
           className={({ isActive }) =>
-            `flex flex-col items-center gap-0.5 px-2.5 py-1 text-[10px] font-medium ${
+            `flex flex-1 min-w-0 flex-col items-center gap-0.5 px-1 py-1 text-[10px] font-medium ${
               isActive ? 'text-[#0b57d0] dark:text-[#a8c7fa]' : 'text-[var(--pixel-text-muted)]'
             }`
           }
@@ -830,7 +830,7 @@ export function AppShell() {
               <span className={`rounded-full px-3.5 py-0.5 ${isActive ? 'bg-[#d3e3fd] dark:bg-[#004a77]' : ''}`}>
                 <Warehouse className="h-4.5 w-4.5" />
               </span>
-              <span>Stock</span>
+              <span className="truncate">Stock</span>
             </>
           )}
         </NavLink>
@@ -838,7 +838,7 @@ export function AppShell() {
         <NavLink
           to="/pos"
           className={({ isActive }) =>
-            `flex flex-col items-center gap-0.5 px-2.5 py-1 text-[10px] font-medium ${
+            `flex flex-1 min-w-0 flex-col items-center gap-0.5 px-1 py-1 text-[10px] font-medium ${
               isActive ? 'text-[#0b57d0] dark:text-[#a8c7fa]' : 'text-[var(--pixel-text-muted)]'
             }`
           }
@@ -848,7 +848,7 @@ export function AppShell() {
               <span className={`rounded-full px-3.5 py-0.5 ${isActive ? 'bg-[#d3e3fd] dark:bg-[#004a77]' : ''}`}>
                 <ShoppingCart className="h-4.5 w-4.5" />
               </span>
-              <span>Sales</span>
+              <span className="truncate">Sales</span>
             </>
           )}
         </NavLink>
@@ -857,7 +857,7 @@ export function AppShell() {
           <NavLink
             to="/services"
             className={({ isActive }) =>
-              `flex flex-col items-center gap-0.5 px-2.5 py-1 text-[10px] font-medium ${
+              `flex flex-1 min-w-0 flex-col items-center gap-0.5 px-1 py-1 text-[10px] font-medium ${
                 isActive ? 'text-[#0b57d0] dark:text-[#a8c7fa]' : 'text-[var(--pixel-text-muted)]'
               }`
             }
@@ -867,7 +867,7 @@ export function AppShell() {
                 <span className={`rounded-full px-3.5 py-0.5 ${isActive ? 'bg-[#d3e3fd] dark:bg-[#004a77]' : ''}`}>
                   <Wrench className="h-4.5 w-4.5" />
                 </span>
-                <span>Services</span>
+                <span className="truncate">Services</span>
               </>
             )}
           </NavLink>
@@ -875,7 +875,7 @@ export function AppShell() {
           <NavLink
             to="/dashboard"
             className={({ isActive }) =>
-              `flex flex-col items-center gap-0.5 px-2.5 py-1 text-[10px] font-medium ${
+              `flex flex-1 min-w-0 flex-col items-center gap-0.5 px-1 py-1 text-[10px] font-medium ${
                 isActive ? 'text-[#0b57d0] dark:text-[#a8c7fa]' : 'text-[var(--pixel-text-muted)]'
               }`
             }
@@ -885,7 +885,7 @@ export function AppShell() {
                 <span className={`rounded-full px-3.5 py-0.5 ${isActive ? 'bg-[#d3e3fd] dark:bg-[#004a77]' : ''}`}>
                   <LayoutDashboard className="h-4.5 w-4.5" />
                 </span>
-                <span>Dashboard</span>
+                <span className="truncate">Dashboard</span>
               </>
             )}
           </NavLink>
@@ -894,12 +894,12 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-col items-center gap-0.5 px-2.5 py-1 text-[10px] font-medium text-[var(--pixel-text-muted)]"
+          className="flex flex-1 min-w-0 flex-col items-center gap-0.5 px-1 py-1 text-[10px] font-medium text-[var(--pixel-text-muted)]"
         >
           <span className="rounded-full px-3.5 py-0.5">
             <Menu className="h-4.5 w-4.5" />
           </span>
-          <span>More</span>
+          <span className="truncate">More</span>
         </button>
       </nav>
 

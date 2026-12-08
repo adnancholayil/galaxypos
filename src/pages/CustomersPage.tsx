@@ -108,10 +108,12 @@ export function CustomersPage() {
       const res = await apiGet<{ customers: Customer[]; sales: Sale[] }>('/api/customers')
       setCustomers(res.customers || [])
       setSales(res.sales || [])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load customers', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok])
+  }, [health.ok, showToast])
 
   useEffect(() => {
     loadData()

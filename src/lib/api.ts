@@ -91,18 +91,48 @@ export async function apiGetWithCache<T>(cacheKey: string, path: string): Promis
 }
 
 export async function apiDownload(path: string, filename: string): Promise<void> {
-  const token = await getValidAccessToken()
-  const res = await fetch(path, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
-  if (!res.ok) {
-    throw new Error(`Export failed (${res.status})`)
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new OfflineError('You are offline. Connect to the internet to export data.')
   }
+
+  const token = await getValidAccessToken()
+  let res: Response
+  try {
+    res = await fetch(path, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+  } catch {
+    throw new OfflineError('Network unreachable. Export failed.')
+  }
+
+  if (res.status === 401) {
+    unauthorizedHandler?.()
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '')
+    let message = `Export failed (${res.status})`
+    if (errText) {
+      try {
+        const parsed = JSON.parse(errText) as { error?: string; message?: string }
+        message = parsed.error || parsed.message || message
+      } catch {
+        message = errText
+      }
+    }
+    throw new Error(message)
+  }
+
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = filename
+  a.style.display = 'none'
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => {
+    a.remove()
+    URL.revokeObjectURL(url)
+  }, 1500)
 }

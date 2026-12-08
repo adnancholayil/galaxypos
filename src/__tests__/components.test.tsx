@@ -106,6 +106,7 @@ vi.mock('../lib/api', () => ({
   apiPost: vi.fn(),
   apiPatch: vi.fn(),
   apiDelete: vi.fn(),
+  apiDownload: vi.fn(),
 }))
 
 vi.mock('../context/AuthContext', () => ({
@@ -115,6 +116,7 @@ vi.mock('../context/AuthContext', () => ({
     loading: false,
     signIn: vi.fn(),
     signOut: vi.fn(),
+    updateAccount: vi.fn(async () => ({ emailConfirmationPending: false })),
   }),
 }))
 
@@ -143,7 +145,9 @@ vi.mock('../context/ShopContext', async (importOriginal) => {
       syncTick: 0,
       features: actual.DEFAULT_FEATURE_SETTINGS,
       dashboardWidgets: actual.DEFAULT_DASHBOARD_WIDGETS,
+      productFields: actual.DEFAULT_PRODUCT_FIELDS,
       isFeatureEnabled: () => true,
+      isFieldEnabled: () => true,
       refreshShop: async () => {},
       refreshNotifications: async () => {},
       markNotificationRead: async () => {},
@@ -164,7 +168,10 @@ import { MenuPage } from '../pages/MenuPage'
 import { ProductFormPage } from '../pages/ProductFormPage'
 import { ProductDetailPage } from '../pages/ProductDetailPage'
 import { ProductsListPage } from '../pages/ProductsListPage'
-import { apiGet, apiPatch, apiPost } from '../lib/api'
+import { StockManagementPage } from '../pages/StockManagementPage'
+import { BarcodeManagementPage } from '../pages/BarcodeManagementPage'
+import { HomeOrdersSection } from '../components/HomeOrdersSection'
+import { apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
 
 function wrap(ui: React.ReactElement) {
   return render(
@@ -209,7 +216,7 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
 
     expect(screen.getByText('₹20,000.00')).toBeInTheDocument()
     expect(screen.getByText('₹24,500.00')).toBeInTheDocument()
-    expect(screen.getByText('₹4,500.00')).toBeInTheDocument()
+    expect(screen.getAllByText('₹4,500.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('₹2,250.00')).toBeInTheDocument()
     expect(screen.getByText('22.50%')).toBeInTheDocument()
   })
@@ -405,5 +412,129 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     expect(await screen.findByText('12 Months Warranty')).toBeInTheDocument()
     expect(screen.getByText('Flagship water resistant phone')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Samsung Galaxy A55 5G' })).toHaveAttribute('src', 'https://example.com/a55.png')
+  })
+
+  it('keeps StockManagementPage inventory visible even when /api/stock/movements fails', async () => {
+    vi.mocked(apiGetWithCache).mockImplementation(async (_k: string, path: string) => {
+      if (path === '/api/products') return { data: { products: mockProducts }, fromCache: false }
+      if (path === '/api/stock/movements') throw new Error('movements query failed')
+      return { data: {}, fromCache: false }
+    })
+
+    wrap(<StockManagementPage initialTab="inventory" />)
+    expect(await screen.findAllByText('Samsung Galaxy A55 5G')).not.toHaveLength(0)
+    expect(screen.getAllByText('Apple 20W USB-C Adapter')).not.toHaveLength(0)
+  })
+
+  it('manages pending orders and moves ordered items into 7-day Order History', async () => {
+    vi.mocked(apiGetWithCache).mockImplementation(async (_k: string, path: string) => {
+      if (path === '/api/orders') {
+        return {
+          data: {
+            orders: [
+              {
+                id: 'ord-1',
+                shop_id: 'shop-1',
+                item_name: 'iPhone 15 OLED Display',
+                customer_name: 'Riyas',
+                customer_phone: '9876543210',
+                quantity: 1,
+                notes: 'Black frame',
+                status: 'pending',
+                ordered_at: null,
+                created_at: '2026-12-08T09:00:00Z',
+                updated_at: '2026-12-08T09:00:00Z',
+              },
+            ],
+            history: [],
+          },
+          fromCache: false,
+        }
+      }
+      return { data: {}, fromCache: false }
+    })
+    vi.mocked(apiPatch).mockResolvedValueOnce({
+      order: {
+        id: 'ord-1',
+        shop_id: 'shop-1',
+        item_name: 'iPhone 15 OLED Display',
+        customer_name: 'Riyas',
+        customer_phone: '9876543210',
+        quantity: 1,
+        notes: 'Black frame',
+        status: 'ordered',
+        ordered_at: '2026-12-08T10:00:00Z',
+        created_at: '2026-12-08T09:00:00Z',
+        updated_at: '2026-12-08T10:00:00Z',
+      },
+    })
+
+    wrap(<HomeOrdersSection />)
+    expect(await screen.findByText('iPhone 15 OLED Display')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Ordered/i }))
+
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenCalledWith('/api/orders/ord-1', { status: 'ordered' })
+      expect(screen.getByText(/Order History — Last 7 Days \(1\)/i)).toBeInTheDocument()
+    })
+  })
+
+  it('generates valid EAN-13 barcode and renders vector SVG labels on BarcodeManagementPage', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/api/products') return { products: mockProducts }
+      return {}
+    })
+
+    wrap(<BarcodeManagementPage />)
+    const prodLabels = await screen.findAllByText('Samsung Galaxy A55 5G')
+    expect(prodLabels.length).toBeGreaterThan(0)
+
+    const genButtons = screen.getAllByRole('button', { name: /Generate/i })
+    fireEvent.click(genButtons[0])
+
+    const barcodes = screen.getAllByPlaceholderText(/Enter or generate EAN-13 barcode/i) as HTMLInputElement[]
+    const code = barcodes[0].value
+    expect(code).toMatch(/^\d{13}$/)
+    // Verify EAN-13 check digit mod-10 validity
+    const sum = code
+      .slice(0, 12)
+      .split('')
+      .reduce((acc, d, idx) => acc + Number(d) * (idx % 2 === 0 ? 1 : 3), 0)
+    const expectedCheck = (10 - (sum % 10)) % 10
+    expect(Number(code[12])).toBe(expectedCheck)
+
+    const checkboxes = screen.getAllByRole('checkbox')
+    fireEvent.click(checkboxes[0])
+    expect(await screen.findByText('Label Print Preview')).toBeInTheDocument()
+  })
+
+  it('switches dynamic product fields based on selected product type', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/api/categories') return { categories: [] }
+      if (path === '/api/suppliers') return { suppliers: [] }
+      if (path === '/api/locations') return { locations: [] }
+      if (path === '/api/catalog-options') return { options: [] }
+      return {}
+    })
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/products/new']}>
+            <Routes>
+              <Route path="/products/new" element={<ProductFormPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+
+    expect(await screen.findByLabelText(/IMEI Number/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^RAM$/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Product Type \*/i), { target: { value: 'accessory' } })
+    expect(screen.queryByLabelText(/IMEI Number/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^RAM$/i)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Accessory Subcategory \/ Type/i)).toBeInTheDocument()
   })
 })

@@ -9,7 +9,15 @@ export function normalizeVercelRequestUrl(req) {
   const url = new URL(req.url || '/api', 'http://localhost')
   const rawQueryPath = req.query?.path ?? req.query?.['...path']
 
+  let decodedPathname = url.pathname
+  try {
+    decodedPathname = decodeURIComponent(url.pathname)
+  } catch {
+    decodedPathname = url.pathname
+  }
+
   const isPlaceholderPath =
+    decodedPathname === '/api/[...path]' ||
     url.pathname === '/api/[...path]' ||
     url.pathname === '/api' ||
     !url.pathname.startsWith('/api/')

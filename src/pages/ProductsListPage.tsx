@@ -57,12 +57,12 @@ export function ProductsListPage() {
       ])
       setProducts(pRes.data.products || [])
       setCategories(cRes.data.categories || [])
-    } catch {
-      // ignore if offline without cache
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load products', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok, isOnline, includeArchived])
+  }, [health.ok, isOnline, includeArchived, showToast])
 
   useEffect(() => {
     loadData()
@@ -241,16 +241,16 @@ export function ProductsListPage() {
               const low = p.quantity <= p.min_stock_level
               const specs = [p.ram, p.storage, p.color].filter(Boolean).join(' / ')
               return (
-                <div key={p.id} className="space-y-2 p-3">
+                <div
+                  key={p.id}
+                  onClick={() => navigate(`/products/${p.id}`)}
+                  className="space-y-2 p-3.5 cursor-pointer hover:bg-[var(--pixel-surface-container)]/50 transition-colors"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/products/${p.id}`)}
-                        className="truncate text-left text-sm font-medium text-[var(--pixel-text)] hover:text-[#0b57d0] cursor-pointer"
-                      >
+                      <p className="truncate text-left text-sm font-semibold text-[var(--pixel-text)]">
                         {p.name}
-                      </button>
+                      </p>
                       <p className="truncate text-[11px] text-[var(--pixel-text-muted)]">
                         {p.brand} {p.model ? `• ${p.model}` : ''} {specs ? `(${specs})` : ''}
                       </p>
@@ -262,13 +262,14 @@ export function ProductsListPage() {
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-xs">
                       <span className="font-semibold text-[var(--pixel-text)]">{formatINR(p.selling_price)}</span>
-                      <span className="ml-2 text-[11px] text-[var(--pixel-text-muted)]">SKU: {p.sku}</span>
+                      <span className="ml-2 text-[11px] text-[var(--pixel-text-muted)]">Cost: {formatINR(p.purchase_price)}</span>
+                      <span className="ml-2 text-[11px] text-[var(--pixel-text-muted)]">• {p.sku}</span>
                     </div>
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
                         onClick={() => navigate(`/products/${p.id}`)}
-                        className="rounded-full p-1.5 text-[var(--pixel-text-muted)] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+                        className="rounded-full p-2 text-[var(--pixel-text-muted)] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
                         title="View details"
                       >
                         <Eye className="h-4 w-4" />
@@ -276,7 +277,7 @@ export function ProductsListPage() {
                       <button
                         type="button"
                         onClick={() => navigate(`/products/${p.id}/edit`)}
-                        className="rounded-full p-1.5 text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
+                        className="rounded-full p-2 text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[var(--pixel-surface-container)] cursor-pointer"
                         title="Edit product"
                       >
                         <Edit3 className="h-4 w-4" />
@@ -284,7 +285,7 @@ export function ProductsListPage() {
                       <button
                         type="button"
                         onClick={() => handleArchiveToggle(p)}
-                        className="rounded-full p-1.5 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 cursor-pointer"
+                        className="rounded-full p-2 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 cursor-pointer"
                         title={p.is_active ? 'Archive product' : 'Restore product'}
                       >
                         <Archive className="h-4 w-4" />
@@ -292,7 +293,7 @@ export function ProductsListPage() {
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(p)}
-                        className="rounded-full p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        className="rounded-full p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                         title="Delete product"
                       >
                         <Trash2 className="h-4 w-4" />

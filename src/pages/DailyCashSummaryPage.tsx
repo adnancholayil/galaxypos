@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, Lock, Printer, Wallet } from 'lucide-react'
+import { CheckCircle2, Download, Lock, Printer, Wallet } from 'lucide-react'
+import { jsPDF } from 'jspdf'
 import { apiGet, apiPost } from '../lib/api'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -57,27 +58,74 @@ export function DailyCashSummaryPage() {
       setClosedRecord(res.closedRecord || null)
       setHistory(res.history || [])
       if (res.preview) setPreview(res.preview)
-      if (!res.closedRecord && res.history?.[0]) {
-        setOpeningCash(String(res.history[0].actual_cash ?? 0))
+      const prevClosing = (res.history || []).find((h) => h.business_date < date)
+      if (!res.closedRecord && prevClosing) {
+        setOpeningCash(String(prevClosing.actual_cash ?? 0))
+      } else if (!res.closedRecord) {
+        setOpeningCash('0')
       }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load daily closing', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok, date])
+  }, [health.ok, date, showToast])
 
   useEffect(() => {
     loadData()
   }, [loadData, syncTick])
 
+  const shown: CashPreview = closedRecord
+    ? {
+        cash_sales: Number(closedRecord.cash_sales ?? preview.cash_sales),
+        upi_sales: Number(closedRecord.upi_sales ?? preview.upi_sales),
+        card_sales: Number(closedRecord.card_sales ?? preview.card_sales),
+        bank_transfer_sales: Number(closedRecord.bank_transfer_sales ?? preview.bank_transfer_sales),
+        other_sales: preview.other_sales,
+        cash_dues_collected: Number(closedRecord.cash_dues_collected ?? preview.cash_dues_collected),
+        cash_expenses: Number(closedRecord.cash_expenses ?? preview.cash_expenses),
+        cash_refunds: Number(closedRecord.cash_refunds ?? preview.cash_refunds),
+        cash_paid_suppliers: Number(closedRecord.cash_paid_suppliers ?? preview.cash_paid_suppliers),
+      }
+    : preview
+
   const expectedCash = roundMoney(
     Number(openingCash || 0) +
-      preview.cash_sales +
-      preview.cash_dues_collected -
-      (preview.cash_expenses + preview.cash_refunds + preview.cash_paid_suppliers)
+      shown.cash_sales +
+      shown.cash_dues_collected -
+      (shown.cash_expenses + shown.cash_refunds + shown.cash_paid_suppliers)
   )
   const actualNum = actualCash === '' ? expectedCash : Number(actualCash || 0)
   const cashDifference = roundMoney(actualNum - expectedCash)
-  const digitalTotal = roundMoney(preview.upi_sales + preview.card_sales + preview.bank_transfer_sales + preview.other_sales)
+  const digitalTotal = roundMoney(shown.upi_sales + shown.card_sales + shown.bank_transfer_sales + shown.other_sales)
+
+  const handleDownloadPdf = () => {
+    const doc = new jsPDF()
+    doc.setFontSize(16)
+    doc.text(`GALAXY MOBILES — Daily Cash Closing (${date})`, 14, 18)
+    doc.setFontSize(10)
+    doc.text(closedRecord ? `Status: CLOSED (${formatISTDateTime(closedRecord.closed_at)})` : 'Status: OPEN REGISTER PREVIEW', 14, 25)
+    const lines = [
+      ['Opening Cash', formatINR(closedRecord ? closedRecord.opening_cash : Number(openingCash || 0))],
+      ['+ Cash Sales', formatINR(shown.cash_sales)],
+      ['+ Cash Dues Collected', formatINR(shown.cash_dues_collected)],
+      ['- Cash Expenses', formatINR(shown.cash_expenses)],
+      ['- Cash Refunds', formatINR(shown.cash_refunds)],
+      ['- Cash Paid Suppliers', formatINR(shown.cash_paid_suppliers)],
+      ['Expected Physical Cash', formatINR(closedRecord ? closedRecord.expected_cash : expectedCash)],
+      ['Actual Counted Cash', formatINR(closedRecord ? closedRecord.actual_cash : actualNum)],
+      ['Difference', formatINR(closedRecord ? closedRecord.difference : cashDifference)],
+      ['Digital Receipts (UPI/Card/Bank)', formatINR(digitalTotal)],
+    ]
+    let y = 36
+    lines.forEach(([label, val]) => {
+      doc.text(label, 14, y)
+      doc.text(val, 190, y, { align: 'right' })
+      y += 8
+    })
+    doc.save(`galaxy-cash-closing-${date}.pdf`)
+    showToast('Daily cash closing PDF downloaded', 'success')
+  }
 
   const handleCloseDay = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -107,10 +155,16 @@ export function DailyCashSummaryPage() {
         subtitle={`Physical drawer cash, digital UPI/card/bank separation & end-of-day register for ${date} (IST)`}
         breadcrumbs={[{ label: 'Daily Cash Closing' }]}
         actions={
-          <PixelButton variant="secondary" onClick={() => window.print()}>
-            <Printer className="h-4 w-4" />
-            Print Closing Sheet
-          </PixelButton>
+          <div className="flex flex-wrap gap-2">
+            <PixelButton size="sm" variant="tonal" onClick={handleDownloadPdf}>
+              <Download className="h-4 w-4" />
+              Closing PDF
+            </PixelButton>
+            <PixelButton size="sm" variant="secondary" onClick={() => window.print()}>
+              <Printer className="h-4 w-4" />
+              Print Closing Sheet
+            </PixelButton>
+          </div>
         }
       />
 
@@ -145,7 +199,7 @@ export function DailyCashSummaryPage() {
           <p className="text-xs font-extrabold uppercase text-emerald-700">Digital Receipts (Non-Cash)</p>
           <p className="mt-2 text-2xl font-extrabold text-emerald-600">{loading ? '—' : formatINR(digitalTotal)}</p>
           <p className="mt-1 text-xs text-[var(--pixel-text-muted)]">
-            UPI {formatINR(preview.upi_sales)} • Card {formatINR(preview.card_sales)} • Bank {formatINR(preview.bank_transfer_sales)}
+            UPI {formatINR(shown.upi_sales)} • Card {formatINR(shown.card_sales)} • Bank {formatINR(shown.bank_transfer_sales)}
           </p>
         </PixelCard>
 
@@ -154,10 +208,10 @@ export function DailyCashSummaryPage() {
           <p className="mt-2 text-2xl font-extrabold text-rose-600">
             {loading
               ? '—'
-              : formatINR(preview.cash_expenses + preview.cash_refunds + preview.cash_paid_suppliers)}
+              : formatINR(shown.cash_expenses + shown.cash_refunds + shown.cash_paid_suppliers)}
           </p>
           <p className="mt-1 text-xs text-[var(--pixel-text-muted)]">
-            Exp {formatINR(preview.cash_expenses)} • Refunds {formatINR(preview.cash_refunds)} • Suppliers {formatINR(preview.cash_paid_suppliers)}
+            Exp {formatINR(shown.cash_expenses)} • Refunds {formatINR(shown.cash_refunds)} • Suppliers {formatINR(shown.cash_paid_suppliers)}
           </p>
         </PixelCard>
       </div>
@@ -172,23 +226,23 @@ export function DailyCashSummaryPage() {
             </div>
             <div className="flex justify-between text-emerald-600">
               <span>+ Cash Sales</span>
-              <span className="font-bold">+ {formatINR(preview.cash_sales)}</span>
+              <span className="font-bold">+ {formatINR(shown.cash_sales)}</span>
             </div>
             <div className="flex justify-between text-emerald-600">
               <span>+ Cash Received (Old Customer Dues)</span>
-              <span className="font-bold">+ {formatINR(preview.cash_dues_collected)}</span>
+              <span className="font-bold">+ {formatINR(shown.cash_dues_collected)}</span>
             </div>
             <div className="flex justify-between text-rose-600">
               <span>− Cash Expenses</span>
-              <span className="font-bold">− {formatINR(preview.cash_expenses)}</span>
+              <span className="font-bold">− {formatINR(shown.cash_expenses)}</span>
             </div>
             <div className="flex justify-between text-rose-600">
               <span>− Cash Refunds</span>
-              <span className="font-bold">− {formatINR(preview.cash_refunds)}</span>
+              <span className="font-bold">− {formatINR(shown.cash_refunds)}</span>
             </div>
             <div className="flex justify-between text-rose-600">
               <span>− Cash Paid to Suppliers</span>
-              <span className="font-bold">− {formatINR(preview.cash_paid_suppliers)}</span>
+              <span className="font-bold">− {formatINR(shown.cash_paid_suppliers)}</span>
             </div>
             <div className="flex justify-between border-t border-[var(--pixel-border)] pt-2.5 text-base font-extrabold">
               <span>Expected Physical Cash</span>

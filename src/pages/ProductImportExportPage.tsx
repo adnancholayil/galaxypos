@@ -196,9 +196,9 @@ export function ProductImportExportPage() {
     setExporting(true)
     try {
       const params = new URLSearchParams({ format: exportFormat })
-      if (exportStart && exportEnd) {
-        params.set('start', exportStart)
-        params.set('end', exportEnd)
+      if (exportStart || exportEnd) {
+        params.set('start', exportStart || exportEnd)
+        params.set('end', exportEnd || exportStart)
       }
       if (exportCatId !== 'all') {
         params.set('categoryId', exportCatId)

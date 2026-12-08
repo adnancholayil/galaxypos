@@ -146,7 +146,14 @@ export function BackupRestorePage() {
             <PixelButton
               variant="secondary"
               className="w-full justify-between"
-              onClick={() => apiDownload('/api/export/products?format=xlsx', `products-${toISTDateString()}.xlsx`)}
+              onClick={async () => {
+                try {
+                  await apiDownload('/api/export/products?format=xlsx', `products-${toISTDateString()}.xlsx`)
+                  showToast('Products workbook downloaded', 'success')
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Export failed', 'error')
+                }
+              }}
             >
               <span>Download Products Workbook (.xlsx)</span>
               <Download className="h-4 w-4" />
@@ -154,7 +161,14 @@ export function BackupRestorePage() {
             <PixelButton
               variant="secondary"
               className="w-full justify-between"
-              onClick={() => apiDownload('/api/export/sales?format=xlsx', `sales-${toISTDateString()}.xlsx`)}
+              onClick={async () => {
+                try {
+                  await apiDownload('/api/export/sales?format=xlsx', `sales-${toISTDateString()}.xlsx`)
+                  showToast('Sales workbook downloaded', 'success')
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Export failed', 'error')
+                }
+              }}
             >
               <span>Download Sales Workbook (.xlsx)</span>
               <Download className="h-4 w-4" />

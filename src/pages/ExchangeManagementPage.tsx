@@ -49,10 +49,12 @@ export function ExchangeManagementPage() {
       ])
       setExchanges(eRes.exchanges || [])
       setProducts(pRes.products || [])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load exchanges', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok])
+  }, [health.ok, showToast])
 
   useEffect(() => {
     loadData()

@@ -36,7 +36,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="no-print fixed bottom-20 right-4 z-50 flex flex-col gap-2 sm:bottom-5 sm:right-5 max-w-sm w-[calc(100vw-2rem)]"
+        className="no-print fixed bottom-20 right-4 z-50 flex flex-col gap-2 pb-[env(safe-area-inset-bottom,0px)] sm:bottom-5 sm:right-5 max-w-sm w-[calc(100vw-2rem)]"
       >
         {toasts.map((t) => {
           const styles: Record<ToastType, string> = {

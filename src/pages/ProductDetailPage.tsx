@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArchiveRestore, Edit3, MapPin, Package, Plus, ShoppingCart, Smartphone, Warehouse } from 'lucide-react'
-import { apiGet, apiPatch, apiPost } from '../lib/api'
+import { ArchiveRestore, Edit3, MapPin, Package, Plus, RefreshCw, ShoppingCart, Smartphone, Trash2, Warehouse } from 'lucide-react'
+import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
@@ -35,7 +36,7 @@ interface PurchaseHistRow {
 
 export function ProductDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const { health, isFeatureEnabled, syncTick, triggerSyncRefresh } = useShop()
+  const { health, loading: shopLoading, isOnline, isFeatureEnabled, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
   const navigate = useNavigate()
 
@@ -47,6 +48,9 @@ export function ProductDetailPage() {
   const [salesHistory, setSalesHistory] = useState<SaleHistRow[]>([])
   const [purchaseHistory, setPurchaseHistory] = useState<PurchaseHistRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   const [imeiModalOpen, setImeiModalOpen] = useState(false)
   const [newImei1, setNewImei1] = useState('')
@@ -55,10 +59,33 @@ export function ProductDetailPage() {
   const [savingImei, setSavingImei] = useState(false)
 
   const loadDetail = useCallback(async () => {
-    if (!health.ok || !id) {
+    if (!id || (shopLoading && isOnline)) return
+    setLoadError(null)
+
+    const findCachedProduct = () => {
+      const activeList = readCache<{ products?: Product[] }>('products')?.products || []
+      const allList = readCache<{ products?: Product[] }>('products_all')?.products || []
+      return [...activeList, ...allList].find((item) => item.id === id) || null
+    }
+
+    const resolveCachedCat = (catId: string | null) => {
+      if (!catId) return 'Uncategorized'
+      const cats = readCache<{ categories?: ProductCategory[] }>('categories')?.categories || []
+      return cats.find((c) => c.id === catId)?.name || 'Uncategorized'
+    }
+
+    if (!health.ok || !isOnline) {
+      const cached = findCachedProduct()
+      setProduct(cached)
+      setVariants(cached?.product_variants || [])
+      setCategoryName(resolveCachedCat(cached?.category_id || null))
+      if (!cached && isOnline && !health.ok) {
+        setLoadError(health.message || 'Server connection is unavailable.')
+      }
       setLoading(false)
       return
     }
+
     try {
       const [detailRes, catRes] = await Promise.all([
         apiGet<{
@@ -69,7 +96,9 @@ export function ProductDetailPage() {
           salesHistory: SaleHistRow[]
           purchaseHistory: PurchaseHistRow[]
         }>(`/api/products/${id}`),
-        apiGet<{ categories: ProductCategory[] }>('/api/categories').catch(() => ({ categories: [] })),
+        apiGet<{ categories: ProductCategory[] }>('/api/categories').catch(() => ({
+          categories: readCache<{ categories?: ProductCategory[] }>('categories')?.categories || [],
+        })),
       ])
       setProduct(detailRes.product)
       setVariants(detailRes.variants || [])
@@ -78,13 +107,45 @@ export function ProductDetailPage() {
       setSalesHistory(detailRes.salesHistory || [])
       setPurchaseHistory(detailRes.purchaseHistory || [])
       const cat = (catRes.categories || []).find((c) => c.id === detailRes.product.category_id)
-      if (cat) setCategoryName(cat.name)
-    } catch {
-      setProduct(null)
+      setCategoryName(cat ? cat.name : 'Uncategorized')
+    } catch (err) {
+      const cached = findCachedProduct()
+      if (cached) {
+        setProduct(cached)
+        setVariants(cached.product_variants || [])
+        setCategoryName(resolveCachedCat(cached.category_id))
+      } else {
+        setProduct(null)
+        const msg = err instanceof Error ? err.message : 'Unable to load product details'
+        if (!msg.toLowerCase().includes('not found')) {
+          setLoadError(msg)
+        }
+      }
     } finally {
       setLoading(false)
     }
-  }, [health.ok, id])
+  }, [health.ok, health.message, id, isOnline, shopLoading])
+
+  const handleConfirmDelete = async () => {
+    if (!product) return
+    setDeleting(true)
+    try {
+      const res = await apiDelete<{ archived?: boolean; deleted?: boolean }>(`/api/products/${product.id}`)
+      if (res.archived) {
+        showToast(`"${product.name}" has linked transactions and was archived.`, 'info')
+        setDeleteOpen(false)
+        await loadDetail()
+      } else {
+        showToast(`"${product.name}" permanently deleted.`, 'success')
+        triggerSyncRefresh()
+        navigate('/products')
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Delete failed', 'error')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const handleToggleArchive = async () => {
     if (!product) return
@@ -137,9 +198,22 @@ export function ProductDetailPage() {
   if (!product) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Product Not Found" backTo="/products" />
-        <PixelCard className="p-8 text-center text-sm text-slate-500">
-          This product does not exist or has been removed.
+        <PageHeader title={loadError ? 'Unable to Load Product' : 'Product Not Found'} backTo="/products" />
+        <PixelCard className="p-8 text-center text-sm text-slate-500 space-y-3">
+          <p>
+            {loadError || 'This product does not exist or has been removed.'}
+          </p>
+          <div className="flex justify-center gap-2">
+            {loadError && (
+              <PixelButton variant="tonal" onClick={loadDetail}>
+                <RefreshCw className="h-4 w-4" />
+                Retry
+              </PixelButton>
+            )}
+            <PixelButton variant="secondary" onClick={() => navigate('/products')}>
+              Back to Products
+            </PixelButton>
+          </div>
         </PixelCard>
       </div>
     )
@@ -174,9 +248,29 @@ export function ProductDetailPage() {
               <ArchiveRestore className="h-4 w-4" />
               {product.is_active ? 'Archive' : 'Restore'}
             </PixelButton>
+            <PixelButton variant="danger" onClick={() => setDeleteOpen(true)}>
+              <Trash2 className="h-4 w-4" />
+              Delete
+            </PixelButton>
           </div>
         }
       />
+
+      <PixelModal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title={`Delete ${product.name}?`}
+        subtitle="If this product appears in past invoices or purchases, it will be safely archived instead."
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <PixelButton variant="secondary" onClick={() => setDeleteOpen(false)}>
+            Cancel
+          </PixelButton>
+          <PixelButton variant="danger" loading={deleting} onClick={handleConfirmDelete}>
+            Confirm Delete
+          </PixelButton>
+        </div>
+      </PixelModal>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <PixelCard className="space-y-4 p-5 lg:col-span-2">
