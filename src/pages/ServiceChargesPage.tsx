@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Edit3, Plus, Printer, Trash2, Wrench } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS, toISTDateString } from '../lib/format'
@@ -22,6 +23,7 @@ import {
 export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'records' | 'catalog' }) {
   const { shop, health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
 
   const [tab, setTab] = useState<'records' | 'catalog'>(defaultTab)
@@ -187,6 +189,15 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
   const handleSaveRecord = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!serviceName.trim() || !mobileModel.trim()) return
+    const ok = await confirm({
+      title: editingRecord ? 'Update Repair Job?' : 'Create Repair Ticket?',
+      message: editingRecord
+        ? `Save changes to repair job "${editingRecord.job_number || serviceName.trim()}" (${mobileModel.trim()})?`
+        : `Register new repair for ${mobileModel.trim()} — "${serviceName.trim()}" (${formatINR(Number(serviceCharge || 0))})?`,
+      confirmLabel: editingRecord ? 'Save Job' : 'Create Repair',
+      tone: editingRecord ? 'warning' : 'primary',
+    })
+    if (!ok) return
     setSavingRecord(true)
     try {
       const payload = {
@@ -265,6 +276,15 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
   const handleSaveCatalog = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!catName.trim()) return
+    const ok = await confirm({
+      title: editingService ? 'Update Service Rate?' : 'Add Service Rate?',
+      message: editingService
+        ? `Update service rate "${catName.trim()}" (${formatINR(Number(catCharge || 0))})?`
+        : `Add service rate "${catName.trim()}" (${formatINR(Number(catCharge || 0))}) to catalog?`,
+      confirmLabel: editingService ? 'Save Rate' : 'Add Rate',
+      tone: editingService ? 'warning' : 'primary',
+    })
+    if (!ok) return
     setSavingCat(true)
     try {
       const pCost = Math.max(Number(catPartsCost || 0), 0)

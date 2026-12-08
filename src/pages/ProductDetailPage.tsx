@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ArchiveRestore, Edit3, MapPin, Package, Plus, RefreshCw, ShoppingCart, Smartphone, Trash2, Warehouse } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { readCache } from '../lib/offlineQueue'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
@@ -38,6 +39,7 @@ export function ProductDetailPage() {
   const { id } = useParams<{ id: string }>()
   const { health, loading: shopLoading, isOnline, isFeatureEnabled, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
 
   const [product, setProduct] = useState<Product | null>(null)
@@ -149,6 +151,15 @@ export function ProductDetailPage() {
 
   const handleToggleArchive = async () => {
     if (!product) return
+    const ok = await confirm({
+      title: product.is_active ? 'Archive Product?' : 'Restore Product?',
+      message: product.is_active
+        ? `Archive "${product.name}"? It will be hidden from active POS sales.`
+        : `Restore "${product.name}" to the active catalog?`,
+      confirmLabel: product.is_active ? 'Archive' : 'Restore',
+      tone: 'warning',
+    })
+    if (!ok) return
     try {
       await apiPatch(`/api/products/${product.id}`, { is_active: !product.is_active })
       showToast(product.is_active ? 'Product archived cleanly.' : 'Product restored to active catalog.', 'success')
@@ -162,6 +173,13 @@ export function ProductDetailPage() {
   const handleAddImei = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!product || !newImei1.trim()) return
+    const ok = await confirm({
+      title: 'Register IMEI / Serial?',
+      message: `Register IMEI "${newImei1.trim()}" under "${product.name}"?`,
+      confirmLabel: 'Register IMEI',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSavingImei(true)
     try {
       await apiPost('/api/imeis', {

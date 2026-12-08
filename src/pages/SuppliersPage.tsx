@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, Plus, Search, Trash2, Truck } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
@@ -21,6 +22,7 @@ import {
 export function SuppliersPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [purchases, setPurchases] = useState<Purchase[]>([])
@@ -127,6 +129,15 @@ export function SuppliersPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
+    const ok = await confirm({
+      title: editing ? 'Save Supplier Changes?' : 'Add New Supplier?',
+      message: editing
+        ? `Update supplier details for "${name.trim()}"?`
+        : `Add supplier "${name.trim()}" to your directory?`,
+      confirmLabel: editing ? 'Save Changes' : 'Add Supplier',
+      tone: editing ? 'warning' : 'primary',
+    })
+    if (!ok) return
     setSaving(true)
     try {
       const payload = {
@@ -174,6 +185,13 @@ export function SuppliersPage() {
   const handlePaySupplier = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!selectedSupplier || Number(payAmt || 0) <= 0) return
+    const ok = await confirm({
+      title: 'Confirm Supplier Payment?',
+      message: `Record outgoing payment of ${formatINR(Number(payAmt))} (${payMethod.toUpperCase()}) to "${selectedSupplier.name}"?`,
+      confirmLabel: 'Record Payment',
+      tone: 'warning',
+    })
+    if (!ok) return
     setPayingSup(true)
     try {
       await apiPost(`/api/suppliers/${selectedSupplier.id}/pay`, {

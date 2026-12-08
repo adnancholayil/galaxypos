@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, Printer, Search, Sparkles } from 'lucide-react'
 import { jsPDF } from 'jspdf'
 import { apiGet, apiPatch } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { useDebouncedValue } from '../lib/hooks'
@@ -71,6 +72,7 @@ function BarcodeVector({ value }: { value: string }) {
 export function BarcodeManagementPage() {
   const { shop, health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
 
   const [products, setProducts] = useState<Product[]>([])
   const [search, setSearch] = useState('')
@@ -133,6 +135,15 @@ export function BarcodeManagementPage() {
         return
       }
     }
+    const ok = await confirm({
+      title: p.barcode ? 'Update Product Barcode?' : 'Save New Barcode?',
+      message: nextCode
+        ? `Assign barcode "${nextCode}" to "${p.name}"?`
+        : `Warning: Clear existing barcode from "${p.name}"?`,
+      confirmLabel: 'Save Barcode',
+      tone: !nextCode || p.barcode ? 'warning' : 'primary',
+    })
+    if (!ok) return
     setSavingId(p.id)
     try {
       await apiPatch(`/api/products/${p.id}`, { barcode: nextCode })

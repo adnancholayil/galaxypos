@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Edit3, Plus, Search, Trash2, Users } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
@@ -20,6 +21,7 @@ import {
 export function CustomersPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
 
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -82,6 +84,13 @@ export function CustomersPage() {
   const handleCollectDue = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!selectedCustomer || !paySaleId || Number(payAmt || 0) <= 0) return
+    const ok = await confirm({
+      title: 'Collect Customer Payment?',
+      message: `Record ${formatINR(Number(payAmt))} (${payMethod.toUpperCase()}) received from "${selectedCustomer.name}"?`,
+      confirmLabel: 'Record Payment',
+      tone: 'primary',
+    })
+    if (!ok) return
     setCollecting(true)
     try {
       await apiPost(`/api/sales/${paySaleId}/collect-payment`, {
@@ -171,6 +180,15 @@ export function CustomersPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
+    const ok = await confirm({
+      title: editing ? 'Update Customer Details?' : 'Add New Customer?',
+      message: editing
+        ? `Save changes for customer "${name.trim()}"?`
+        : `Add customer "${name.trim()}" to the directory?`,
+      confirmLabel: editing ? 'Save Changes' : 'Add Customer',
+      tone: editing ? 'warning' : 'primary',
+    })
+    if (!ok) return
     setSaving(true)
     try {
       const payload = {

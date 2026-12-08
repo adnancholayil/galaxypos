@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Plus, RotateCcw } from 'lucide-react'
 import { apiGet, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
@@ -20,6 +21,7 @@ import {
 export function SalesReturnsPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
 
   const [returns, setReturns] = useState<SalesReturn[]>([])
   const [sales, setSales] = useState<Sale[]>([])
@@ -87,6 +89,15 @@ export function SalesReturnsPage() {
     e.preventDefault()
     if (!productId || !reason.trim()) return
     const prod = products.find((p) => p.id === productId)
+    const qtyNum = Math.max(Math.floor(Number(quantity || 1)), 1)
+    const priceNum = Math.max(Number(unitPrice || 0), 0)
+    const ok = await confirm({
+      title: 'Confirm Sales Return & Refund?',
+      message: `Process return for ${qtyNum} × "${prod?.name || 'Item'}" (Refund: ${formatINR(qtyNum * priceNum)} via ${refundMethod.toUpperCase()})?`,
+      confirmLabel: 'Confirm Return',
+      tone: 'warning',
+    })
+    if (!ok) return
     setSubmitting(true)
     try {
       await apiPost('/api/returns', {

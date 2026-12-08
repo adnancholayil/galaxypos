@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Check, ChevronDown, ClipboardList, History, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { apiDelete, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatISTDateTime } from '../lib/format'
@@ -85,6 +86,7 @@ function SwipeOrderCard({
 export function HomeOrdersSection() {
   const { health, isOnline, syncTick } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
 
   const [pendingOrders, setPendingOrders] = useState<ShopOrder[]>([])
   const [historyOrders, setHistoryOrders] = useState<ShopOrder[]>([])
@@ -128,6 +130,13 @@ export function HomeOrdersSection() {
   const handleAddOrder = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!itemName.trim() || saving) return
+    const ok = await confirm({
+      title: 'Add New Order?',
+      message: `Add "${itemName.trim()}" (Qty: ${Math.max(Math.floor(Number(quantity || 1)), 1)}) to active Orders & To-Do list?`,
+      confirmLabel: 'Add Order',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSaving(true)
     try {
       const { order } = await apiPost<{ order: ShopOrder }>('/api/orders', {
@@ -153,6 +162,16 @@ export function HomeOrdersSection() {
   }
 
   const handleStatusChange = async (order: ShopOrder, nextStatus: 'ordered' | 'pending') => {
+    const ok = await confirm({
+      title: nextStatus === 'ordered' ? 'Mark Order as Ordered?' : 'Move Back to Pending?',
+      message:
+        nextStatus === 'ordered'
+          ? `Mark "${order.item_name}" as Ordered? It will move into 7-day Order History.`
+          : `Move "${order.item_name}" back to Active Pending Orders?`,
+      confirmLabel: nextStatus === 'ordered' ? 'Mark Ordered' : 'Move to Pending',
+      tone: 'warning',
+    })
+    if (!ok) return
     try {
       const { order: updated } = await apiPatch<{ order: ShopOrder }>(`/api/orders/${order.id}`, {
         status: nextStatus,
@@ -173,6 +192,13 @@ export function HomeOrdersSection() {
   }
 
   const handleDeleteOrder = async (order: ShopOrder) => {
+    const ok = await confirm({
+      title: 'Delete Order?',
+      message: `Warning: Permanently delete order "${order.item_name}"?`,
+      confirmLabel: 'Delete Order',
+      tone: 'danger',
+    })
+    if (!ok) return
     try {
       await apiDelete(`/api/orders/${order.id}`)
       setPendingOrders((prev) => prev.filter((o) => o.id !== order.id))

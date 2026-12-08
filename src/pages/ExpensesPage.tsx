@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, Plus, Receipt, Search, Trash2 } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS, toISTDateString } from '../lib/format'
@@ -22,6 +23,7 @@ const EXPENSE_CATEGORIES = ['Rent', 'Electricity & Internet', 'Staff Salary', 'S
 export function ExpensesPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
 
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [search, setSearch] = useState('')
@@ -95,6 +97,15 @@ export function ExpensesPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!title.trim()) return
+    const ok = await confirm({
+      title: editing ? 'Save Expense Changes?' : 'Record New Expense?',
+      message: editing
+        ? `Update expense "${title.trim()}" (${formatINR(Math.max(Number(amount || 0), 0))})?`
+        : `Record expense "${title.trim()}" for ${formatINR(Math.max(Number(amount || 0), 0))} (${paymentMethod.toUpperCase()})?`,
+      confirmLabel: editing ? 'Save Changes' : 'Record Expense',
+      tone: editing ? 'warning' : 'primary',
+    })
+    if (!ok) return
     setSaving(true)
     try {
       const payload = {

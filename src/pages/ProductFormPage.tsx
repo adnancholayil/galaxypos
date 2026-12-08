@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Edit3, Plus, Save, ScanBarcode, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import type {
@@ -33,6 +34,7 @@ export function ProductFormPage() {
   const showField = (key: Parameters<typeof isFieldEnabled>[0]) =>
     typeof isFieldEnabled === 'function' ? isFieldEnabled(key) : true
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
 
   const [categories, setCategories] = useState<ProductCategory[]>([])
@@ -187,6 +189,13 @@ export function ProductFormPage() {
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newCatName.trim() || creatingCat) return
+    const ok = await confirm({
+      title: 'Add New Category?',
+      message: `Create category "${newCatName.trim()}" in the product catalog?`,
+      confirmLabel: 'Create Category',
+      tone: 'primary',
+    })
+    if (!ok) return
     setCreatingCat(true)
     try {
       const { category } = await apiPost<{ category: ProductCategory }>('/api/categories', {
@@ -215,6 +224,16 @@ export function ProductFormPage() {
       showToast('Prices and stock quantities cannot be negative', 'error')
       return
     }
+
+    const ok = await confirm({
+      title: isEdit ? 'Save Product Changes?' : 'Add New Product?',
+      message: isEdit
+        ? `Update details and pricing for "${name.trim()}"?`
+        : `Add "${name.trim()}" (${qty} opening units @ ₹${sPrice}) to inventory?`,
+      confirmLabel: isEdit ? 'Save Changes' : 'Confirm Add',
+      tone: isEdit ? 'warning' : 'primary',
+    })
+    if (!ok) return
 
     setSaving(true)
     try {
@@ -268,6 +287,13 @@ export function ProductFormPage() {
   const handleAddVariant = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!id || !varName.trim()) return
+    const ok = await confirm({
+      title: 'Add Product Variant?',
+      message: `Add variant "${varName.trim()}" (${varQuality}) to "${name || 'this product'}"?`,
+      confirmLabel: 'Add Variant',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSavingVar(true)
     try {
       const { variant } = await apiPost<{ variant: ProductVariant }>(`/api/products/${id}/variants`, {
@@ -298,6 +324,13 @@ export function ProductFormPage() {
   const handleUpdateVariant = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editVar || updatingVar) return
+    const ok = await confirm({
+      title: 'Update Variant?',
+      message: `Save changes for variant "${editVar.variant_name}"? Total product stock will sync automatically.`,
+      confirmLabel: 'Save Variant',
+      tone: 'warning',
+    })
+    if (!ok) return
     setUpdatingVar(true)
     try {
       const { variant } = await apiPatch<{ variant: ProductVariant }>(`/api/variants/${editVar.id}`, {
@@ -321,6 +354,13 @@ export function ProductFormPage() {
   }
 
   const handleDeleteVariant = async (variant: ProductVariant) => {
+    const ok = await confirm({
+      title: 'Delete Variant?',
+      message: `Warning: Delete variant "${variant.variant_name}" (${variant.sku})? This action cannot be undone.`,
+      confirmLabel: 'Delete Variant',
+      tone: 'danger',
+    })
+    if (!ok) return
     try {
       await apiDelete(`/api/variants/${variant.id}`)
       setVariants((prev) => prev.filter((v) => v.id !== variant.id))

@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { ShopProvider } from './context/ShopContext'
 import { ThemeProvider } from './context/ThemeContext'
+import { ConfirmProvider } from './context/ConfirmContext'
 import { ToastProvider } from './context/ToastContext'
 import { AppShell } from './components/AppShell'
 import { PageSkeleton, PixelButton, PixelCard } from './components/ui/PixelComponents'
@@ -126,55 +127,57 @@ export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <AuthProvider>
-          <ShopProvider>
-            <BrowserRouter>
-              <AuthenticatedShell>
-                <Suspense fallback={<PageSkeleton />}>
-                  <Routes>
-                    <Route element={<AppShell />}>
-                      <Route index element={<MenuPage />} />
-                      <Route path="/dashboard" element={<DashboardPage />} />
-                      <Route path="/pos" element={<NewSalePage />} />
-                      <Route path="/sales/new" element={<NewSalePage />} />
-                      <Route path="/sales/history" element={<SalesHistoryPage />} />
-                      <Route path="/sales/invoice/:id" element={<SaleInvoicePage />} />
-                      <Route path="/products" element={<ProductsListPage />} />
-                      <Route path="/products/search" element={<ProductSearchPage />} />
-                      <Route path="/products/new" element={<ProductFormPage />} />
-                      <Route path="/products/import" element={<ProductImportExportPage />} />
-                      <Route path="/products/:id" element={<ProductDetailPage />} />
-                      <Route path="/products/:id/edit" element={<ProductFormPage />} />
-                      <Route path="/stock" element={<StockManagementPage initialTab="inventory" />} />
-                      <Route path="/stock/adjustment" element={<StockManagementPage initialTab="inventory" mode="adjustment" />} />
-                      <Route path="/purchases" element={<PurchasesPage />} />
-                      <Route path="/customers" element={<CustomersPage />} />
-                      <Route path="/suppliers" element={<SuppliersPage />} />
-                      <Route path="/services" element={<ServiceChargesPage defaultTab="records" />} />
-                      <Route path="/services/rates" element={<ServiceChargesPage defaultTab="catalog" />} />
-                      <Route path="/services/jobs" element={<RepairJobsPage />} />
-                      <Route path="/expenses" element={<ExpensesPage />} />
-                      <Route path="/payments" element={<PaymentsPage />} />
-                      <Route path="/returns" element={<SalesReturnsPage />} />
-                      <Route path="/exchanges" element={<ExchangeManagementPage />} />
-                      <Route path="/barcodes" element={<BarcodeManagementPage />} />
-                      <Route path="/reports" element={<DailyReportPage />} />
-                      <Route path="/reports/daily" element={<DailyReportPage />} />
-                      <Route path="/reports/profit-loss" element={<ProfitLossPage />} />
-                      <Route path="/reports/daily-cash" element={<DailyCashSummaryPage />} />
-                      <Route path="/alerts/low-stock" element={<LowStockAlertsPage />} />
-                      <Route path="/warranty" element={<WarrantyTrackingPage />} />
-                      <Route path="/profit-calculator" element={<ProfitCalculatorPage />} />
-                      <Route path="/backup" element={<BackupRestorePage />} />
-                      <Route path="/settings" element={<SettingsPage />} />
-                      <Route path="*" element={<NotFoundPage />} />
-                    </Route>
-                  </Routes>
-                </Suspense>
-              </AuthenticatedShell>
-            </BrowserRouter>
-          </ShopProvider>
-        </AuthProvider>
+        <ConfirmProvider>
+          <AuthProvider>
+            <ShopProvider>
+              <BrowserRouter>
+                <AuthenticatedShell>
+                  <Suspense fallback={<PageSkeleton />}>
+                    <Routes>
+                      <Route element={<AppShell />}>
+                        <Route index element={<MenuPage />} />
+                        <Route path="/dashboard" element={<DashboardPage />} />
+                        <Route path="/pos" element={<NewSalePage />} />
+                        <Route path="/sales/new" element={<NewSalePage />} />
+                        <Route path="/sales/history" element={<SalesHistoryPage />} />
+                        <Route path="/sales/invoice/:id" element={<SaleInvoicePage />} />
+                        <Route path="/products" element={<ProductsListPage />} />
+                        <Route path="/products/search" element={<ProductSearchPage />} />
+                        <Route path="/products/new" element={<ProductFormPage />} />
+                        <Route path="/products/import" element={<ProductImportExportPage />} />
+                        <Route path="/products/:id" element={<ProductDetailPage />} />
+                        <Route path="/products/:id/edit" element={<ProductFormPage />} />
+                        <Route path="/stock" element={<StockManagementPage initialTab="inventory" />} />
+                        <Route path="/stock/adjustment" element={<StockManagementPage initialTab="inventory" mode="adjustment" />} />
+                        <Route path="/purchases" element={<PurchasesPage />} />
+                        <Route path="/customers" element={<CustomersPage />} />
+                        <Route path="/suppliers" element={<SuppliersPage />} />
+                        <Route path="/services" element={<ServiceChargesPage defaultTab="records" />} />
+                        <Route path="/services/rates" element={<ServiceChargesPage defaultTab="catalog" />} />
+                        <Route path="/services/jobs" element={<RepairJobsPage />} />
+                        <Route path="/expenses" element={<ExpensesPage />} />
+                        <Route path="/payments" element={<PaymentsPage />} />
+                        <Route path="/returns" element={<SalesReturnsPage />} />
+                        <Route path="/exchanges" element={<ExchangeManagementPage />} />
+                        <Route path="/barcodes" element={<BarcodeManagementPage />} />
+                        <Route path="/reports" element={<DailyReportPage />} />
+                        <Route path="/reports/daily" element={<DailyReportPage />} />
+                        <Route path="/reports/profit-loss" element={<ProfitLossPage />} />
+                        <Route path="/reports/daily-cash" element={<DailyCashSummaryPage />} />
+                        <Route path="/alerts/low-stock" element={<LowStockAlertsPage />} />
+                        <Route path="/warranty" element={<WarrantyTrackingPage />} />
+                        <Route path="/profit-calculator" element={<ProfitCalculatorPage />} />
+                        <Route path="/backup" element={<BackupRestorePage />} />
+                        <Route path="/settings" element={<SettingsPage />} />
+                        <Route path="*" element={<NotFoundPage />} />
+                      </Route>
+                    </Routes>
+                  </Suspense>
+                </AuthenticatedShell>
+              </BrowserRouter>
+            </ShopProvider>
+          </AuthProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </ThemeProvider>
   )

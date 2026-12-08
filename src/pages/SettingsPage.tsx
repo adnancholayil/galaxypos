@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import {
+  AlertTriangle,
   CheckCircle2,
   Download,
   Edit3,
@@ -15,7 +16,9 @@ import {
   Trash2,
 } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { clearSavedCart } from '../lib/offlineQueue'
 import { useAuth } from '../context/AuthContext'
+import { useConfirm } from '../context/ConfirmContext'
 import {
   DEFAULT_DASHBOARD_WIDGETS,
   DEFAULT_FEATURE_SETTINGS,
@@ -104,6 +107,7 @@ export function SettingsPage() {
   } = useShop()
   const { theme, setTheme } = useTheme()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstallPrompt()
 
   const invoiceSettings = getSettingValue('invoice', {
@@ -157,6 +161,56 @@ export function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [updatingAccount, setUpdatingAccount] = useState(false)
 
+  // Clear Shop Data / Database Reset (with 3-second countdown safety lock)
+  const [clearScope, setClearScope] = useState<'transactions' | 'all' | null>(null)
+  const [clearCountdown, setClearCountdown] = useState(3)
+  const [clearingDb, setClearingDb] = useState(false)
+
+  useEffect(() => {
+    if (!clearScope) {
+      setClearCountdown(3)
+      return
+    }
+    setClearCountdown(3)
+    const timer = window.setInterval(() => {
+      setClearCountdown((prev) => (prev <= 1 ? 0 : prev - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [clearScope])
+
+  const handleConfirmClearDb = async () => {
+    if (!clearScope || clearCountdown > 0 || clearingDb) return
+    setClearingDb(true)
+    try {
+      const res = await apiPost<{ cleared: boolean; scope: string; deletedTables: string[] }>(
+        '/api/shop/clear-data',
+        { scope: clearScope }
+      )
+      try {
+        Object.keys(localStorage).forEach((k) => {
+          if (k.startsWith('gm_cache_')) localStorage.removeItem(k)
+        })
+        clearSavedCart()
+      } catch {
+        // ignore storage restrictions
+      }
+      setClearScope(null)
+      await refreshShop()
+      await loadCatalogLists()
+      triggerSyncRefresh()
+      showToast(
+        clearScope === 'all'
+          ? `Full shop data cleared cleanly (${res.deletedTables?.length || 0} tables reset).`
+          : `Transaction history & logs cleared cleanly (${res.deletedTables?.length || 0} tables reset).`,
+        'success'
+      )
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not clear database', 'error')
+    } finally {
+      setClearingDb(false)
+    }
+  }
+
   const loadCatalogLists = useCallback(async () => {
     if (!health.ok) return
     try {
@@ -208,6 +262,13 @@ export function SettingsPage() {
   const handleSaveShop = async (e?: React.FormEvent) => {
     e?.preventDefault()
     if (savingShop) return
+    const ok = await confirm({
+      title: 'Save Shop Settings?',
+      message: 'Apply updated shop profile, field visibility, widget preferences, and module switches?',
+      confirmLabel: 'Save Settings',
+      tone: 'warning',
+    })
+    if (!ok) return
     setSavingShop(true)
     try {
       await apiPatch('/api/shop', {
@@ -245,6 +306,13 @@ export function SettingsPage() {
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newCatName.trim() || savingCat) return
+    const ok = await confirm({
+      title: 'Add New Category?',
+      message: `Create category "${newCatName.trim()}"?`,
+      confirmLabel: 'Add Category',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSavingCat(true)
     try {
       const { category } = await apiPost<{ category: ProductCategory }>('/api/categories', {
@@ -264,6 +332,13 @@ export function SettingsPage() {
   const handleUpdateCategory = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editCat || !editCat.name.trim() || savingCat) return
+    const ok = await confirm({
+      title: 'Rename Category?',
+      message: `Save category name as "${editCat.name.trim()}"?`,
+      confirmLabel: 'Update Category',
+      tone: 'warning',
+    })
+    if (!ok) return
     setSavingCat(true)
     try {
       const { category } = await apiPatch<{ category: ProductCategory }>(`/api/categories/${editCat.id}`, {
@@ -283,6 +358,13 @@ export function SettingsPage() {
   }
 
   const handleDeleteCategory = async (cat: ProductCategory) => {
+    const ok = await confirm({
+      title: 'Delete Category?',
+      message: `Warning: Delete category "${cat.name}"? Products in this category will become Uncategorized.`,
+      confirmLabel: 'Delete Category',
+      tone: 'danger',
+    })
+    if (!ok) return
     try {
       await apiDelete(`/api/categories/${cat.id}`)
       setCategories((prev) => prev.filter((c) => c.id !== cat.id))
@@ -296,6 +378,13 @@ export function SettingsPage() {
   const handleAddOption = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!optName.trim() || savingOpt) return
+    const ok = await confirm({
+      title: 'Add Dropdown Item?',
+      message: `Add "${optName.trim()}" to ${optType.replace('_', ' ')} options?`,
+      confirmLabel: 'Add Item',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSavingOpt(true)
     try {
       const { option } = await apiPost<{ option: CatalogOption }>('/api/catalog-options', {
@@ -317,6 +406,13 @@ export function SettingsPage() {
   const handleUpdateOption = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editOpt || !editOpt.name.trim() || savingOpt) return
+    const ok = await confirm({
+      title: 'Update Dropdown Item?',
+      message: `Save changes to "${editOpt.name.trim()}"?`,
+      confirmLabel: 'Save Item',
+      tone: 'warning',
+    })
+    if (!ok) return
     setSavingOpt(true)
     try {
       const { option } = await apiPatch<{ option: CatalogOption }>(`/api/catalog-options/${editOpt.id}`, {
@@ -334,6 +430,13 @@ export function SettingsPage() {
   }
 
   const handleDeleteOption = async (opt: CatalogOption) => {
+    const ok = await confirm({
+      title: 'Delete Dropdown Item?',
+      message: `Warning: Remove "${opt.name}" from saved catalog options?`,
+      confirmLabel: 'Delete Item',
+      tone: 'danger',
+    })
+    if (!ok) return
     try {
       await apiDelete(`/api/catalog-options/${opt.id}`)
       setCatalogOptions((prev) => prev.filter((o) => o.id !== opt.id))
@@ -354,6 +457,13 @@ export function SettingsPage() {
       showToast('Password must be at least 6 characters long', 'error')
       return
     }
+    const ok = await confirm({
+      title: 'Update Login Credentials?',
+      message: `Warning: Update owner login credentials (${loginEmail.trim()})? Make sure OWNER_EMAIL in your environment matches if you change your email.`,
+      confirmLabel: 'Update Credentials',
+      tone: 'warning',
+    })
+    if (!ok) return
     setUpdatingAccount(true)
     try {
       const res = await updateAccount({
@@ -760,6 +870,95 @@ export function SettingsPage() {
           })}
         </div>
       </PixelCard>
+
+      {/* Danger Zone: Clear Shop Data / Reset Database */}
+      <PixelCard className="border-rose-300 bg-rose-50/40 p-5 sm:p-6 space-y-4 dark:border-rose-900/60 dark:bg-rose-950/20">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#f9dedc] text-[#b3261e] dark:bg-[#8c1d18] dark:text-[#f9dedc]">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-extrabold text-[#b3261e] dark:text-[#f2b8b5]">
+              Danger Zone — Clear Shop Data / Reset Database
+            </h2>
+            <p className="text-xs text-[var(--pixel-text-muted)]">
+              Permanently delete transactional logs or reset all shop data from Supabase. Export a Backup first if needed. Your shop profile &amp; login remain intact.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          <PixelButton
+            type="button"
+            variant="secondary"
+            className="border-rose-300 text-[#b3261e] hover:bg-rose-100/70 dark:border-rose-800 dark:text-[#f2b8b5]"
+            onClick={() => setClearScope('transactions')}
+          >
+            <Trash2 className="h-4 w-4" />
+            Clear Transactions &amp; Logs
+          </PixelButton>
+          <PixelButton
+            type="button"
+            variant="danger"
+            onClick={() => setClearScope('all')}
+          >
+            <Trash2 className="h-4 w-4" />
+            Clear All Shop Data (Full Reset)
+          </PixelButton>
+        </div>
+      </PixelCard>
+
+      <PixelModal
+        open={Boolean(clearScope)}
+        onClose={() => !clearingDb && setClearScope(null)}
+        title={clearScope === 'all' ? 'Warning: Clear ALL Shop Data?' : 'Warning: Clear Transactions & Logs?'}
+        maxWidth="max-w-md"
+      >
+        {clearScope && (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs sm:text-sm text-[#601410] dark:border-rose-900 dark:bg-rose-950/50 dark:text-[#f9dedc]">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#b3261e] dark:text-[#f2b8b5]" />
+              <div className="space-y-1.5">
+                <p className="font-bold">This action cannot be undone!</p>
+                {clearScope === 'all' ? (
+                  <p>
+                    This will permanently delete <strong>all Products, Variants, IMEIs, Categories, Locations, Customers, Suppliers, Services, Sales, Purchases, Repairs, Expenses, Payments, Cash Closings, and Orders</strong> from your live Supabase database.
+                  </p>
+                ) : (
+                  <p>
+                    This will permanently delete <strong>all Sales Invoices, Payments, Returns, Exchanges, Purchases, Repair Tickets, Expenses, Stock Movements, Cash Closings, and Home Orders</strong>. Products, Categories, Customers, and Suppliers are kept.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--pixel-border)]">
+              <PixelButton
+                type="button"
+                variant="secondary"
+                disabled={clearingDb}
+                onClick={() => setClearScope(null)}
+              >
+                Cancel
+              </PixelButton>
+              <PixelButton
+                type="button"
+                variant="danger"
+                loading={clearingDb}
+                disabled={clearCountdown > 0 || clearingDb}
+                onClick={handleConfirmClearDb}
+              >
+                <Trash2 className="h-4 w-4" />
+                {clearCountdown > 0
+                  ? `Confirm Locked (${clearCountdown}s)`
+                  : clearScope === 'all'
+                    ? 'Confirm Clear All Data'
+                    : 'Confirm Clear Transactions'}
+              </PixelButton>
+            </div>
+          </div>
+        )}
+      </PixelModal>
 
       <PixelModal open={Boolean(editCat)} onClose={() => setEditCat(null)} title="Edit Category">
         {editCat && (

@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react'
 import { apiGet, apiGetWithCache, apiPost, OfflineError } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { useDebouncedValue } from '../lib/hooks'
@@ -76,6 +77,7 @@ export function NewSalePage() {
   const { health, isFeatureEnabled, isOnline, queuedBills, syncTick, triggerSyncRefresh, refreshQueueState, getSettingValue } =
     useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -411,6 +413,13 @@ export function NewSalePage() {
   const handleQuickAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!quickCustName.trim()) return
+    const ok = await confirm({
+      title: 'Add New Customer?',
+      message: `Add "${quickCustName.trim()}" to customers and select for this bill?`,
+      confirmLabel: 'Add Customer',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSavingCust(true)
     try {
       const { customer } = await apiPost<{ customer: Customer }>('/api/customers', {
@@ -435,6 +444,15 @@ export function NewSalePage() {
   const handleCompleteSale = async (e: React.FormEvent) => {
     e.preventDefault()
     if (cart.length === 0) return
+
+    const itemCount = cart.reduce((s, c) => s + c.quantity, 0)
+    const ok = await confirm({
+      title: isOnline ? 'Complete Sale & Generate Bill?' : 'Queue Offline Sale?',
+      message: `Confirm billing ${itemCount} item(s) for ${formatINR(totals.totalAmount)}${balanceDue > 0 ? ` (Balance Due: ${formatINR(balanceDue)})` : ''}? Stock will be deducted.`,
+      confirmLabel: isOnline ? 'Complete Bill' : 'Queue Offline',
+      tone: 'primary',
+    })
+    if (!ok) return
 
     const payload = {
       customer_id: selectedCustomerId || null,

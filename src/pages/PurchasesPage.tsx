@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, Eye, Plus, Save, Search, ShoppingBag, Trash2 } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, generateIdempotencyKey, roundMoney } from '../lib/format'
@@ -29,6 +30,7 @@ interface PurchaseDraftLine {
 export function PurchasesPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
 
   const [purchases, setPurchases] = useState<Purchase[]>([])
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
@@ -122,6 +124,13 @@ export function PurchasesPage() {
   const handleSaveEditPurchase = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editPurchase || savingEdit) return
+    const ok = await confirm({
+      title: 'Update Purchase Order?',
+      message: `Save changes to purchase invoice "${editPurchase.invoice_number}"?`,
+      confirmLabel: 'Save Purchase',
+      tone: 'warning',
+    })
+    if (!ok) return
     setSavingEdit(true)
     try {
       await apiPatch(`/api/purchases/${editPurchase.id}`, {
@@ -160,6 +169,13 @@ export function PurchasesPage() {
   const handleQuickAddSupplier = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newSupplierName.trim()) return
+    const ok = await confirm({
+      title: 'Add New Supplier?',
+      message: `Create supplier "${newSupplierName.trim()}" and select it for this purchase?`,
+      confirmLabel: 'Add Supplier',
+      tone: 'primary',
+    })
+    if (!ok) return
     try {
       const { supplier } = await apiPost<{ supplier: Supplier }>('/api/suppliers', {
         name: newSupplierName.trim(),
@@ -183,6 +199,13 @@ export function PurchasesPage() {
       showToast('Add at least one valid product line item.', 'error')
       return
     }
+    const ok = await confirm({
+      title: 'Confirm Purchase & Restock?',
+      message: `Record purchase order (${validLines.length} item line(s), Total: ${formatINR(totals.total)}) and increase inventory stock?`,
+      confirmLabel: 'Confirm Purchase',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSubmitting(true)
     try {
       const computedPaid =

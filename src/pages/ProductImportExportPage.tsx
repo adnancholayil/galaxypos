@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Download, FileSpreadsheet, Upload, XCircle } from 'lucide-react'
 import { apiDownload, apiGet, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { downloadTextFile, toISTDateString } from '../lib/format'
@@ -52,6 +53,7 @@ const EXPORT_DATASETS = [
 export function ProductImportExportPage() {
   const { health, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const fileRef = useRef<HTMLInputElement>(null)
 
   const [existingSkus, setExistingSkus] = useState<Set<string>>(new Set())
@@ -165,6 +167,13 @@ export function ProductImportExportPage() {
 
   const handleConfirmImport = async () => {
     if (validRows.length === 0) return
+    const ok = await confirm({
+      title: 'Confirm Bulk Product Import?',
+      message: `Import ${validRows.length} product row(s) into Galaxy Mobiles inventory?`,
+      confirmLabel: `Import ${validRows.length} Items`,
+      tone: 'primary',
+    })
+    if (!ok) return
     setImporting(true)
     try {
       const res = await apiPost<{

@@ -11,6 +11,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { useDebouncedValue } from '../lib/hooks'
@@ -47,6 +48,7 @@ export function StockManagementPage({
 }) {
   const { health, isFeatureEnabled, isOnline, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [tab, setTab] = useState<StockTab>(initialTab)
@@ -255,6 +257,13 @@ export function StockManagementPage({
       showToast('Please enter a reason for this stock adjustment', 'error')
       return
     }
+    const ok = await confirm({
+      title: 'Confirm Stock Adjustment?',
+      message: `Update stock for "${target.name}" (${rpcType === 'adjustment_in' ? `+${rpcQty}` : `-${rpcQty}`} units) with reason: "${adjustReason.trim()}"?`,
+      confirmLabel: 'Apply Adjustment',
+      tone: 'warning',
+    })
+    if (!ok) return
     setSubmitting(true)
     try {
       await apiPost('/api/stock/adjust', {
@@ -282,6 +291,13 @@ export function StockManagementPage({
   const handleAddLocation = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newLocName.trim()) return
+    const ok = await confirm({
+      title: 'Add Storage Location?',
+      message: `Add storage location "${newLocName.trim()}"?`,
+      confirmLabel: 'Add Location',
+      tone: 'primary',
+    })
+    if (!ok) return
     try {
       await apiPost('/api/locations', { name: newLocName.trim(), code: newLocCode.trim() })
       showToast(`Location "${newLocName.trim()}" added`, 'success')
@@ -294,6 +310,13 @@ export function StockManagementPage({
   }
 
   const handleToggleLocation = async (loc: StockLocation) => {
+    const ok = await confirm({
+      title: loc.is_active ? 'Deactivate Location?' : 'Activate Location?',
+      message: `${loc.is_active ? 'Deactivate' : 'Activate'} storage location "${loc.name}"?`,
+      confirmLabel: loc.is_active ? 'Deactivate' : 'Activate',
+      tone: 'warning',
+    })
+    if (!ok) return
     try {
       await apiPatch(`/api/locations/${loc.id}`, { is_active: !loc.is_active })
       showToast(`Location "${loc.name}" ${loc.is_active ? 'deactivated' : 'activated'}.`, 'success')
@@ -306,6 +329,13 @@ export function StockManagementPage({
   const handleAssignLocationStock = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!assignProdId || !assignLocId) return
+    const ok = await confirm({
+      title: 'Assign Location Stock?',
+      message: `Set quantity to ${Math.max(Math.floor(Number(assignQty || 0)), 0)} at this location?`,
+      confirmLabel: 'Save Qty',
+      tone: 'warning',
+    })
+    if (!ok) return
     try {
       await apiPost('/api/stock/locations', {
         product_id: assignProdId,
@@ -327,6 +357,13 @@ export function StockManagementPage({
       showToast('Source and destination locations must differ', 'error')
       return
     }
+    const ok = await confirm({
+      title: 'Confirm Stock Transfer?',
+      message: `Transfer ${Math.max(Math.floor(Number(trQty || 1)), 1)} unit(s) between storage locations?`,
+      confirmLabel: 'Confirm Transfer',
+      tone: 'warning',
+    })
+    if (!ok) return
     setTransferring(true)
     try {
       await apiPost('/api/stock/transfer', {
@@ -351,6 +388,13 @@ export function StockManagementPage({
   const handleRegisterImei = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!imeiProdId || !imei1.trim()) return
+    const ok = await confirm({
+      title: 'Register IMEI Unit?',
+      message: `Register IMEI "${imei1.trim()}" in inventory?`,
+      confirmLabel: 'Register IMEI',
+      tone: 'primary',
+    })
+    if (!ok) return
     setSavingImei(true)
     try {
       const prod = products.find((p) => p.id === imeiProdId)

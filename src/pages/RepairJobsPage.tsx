@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CheckCircle2, Smartphone, Truck, Wrench } from 'lucide-react'
 import { apiGet, apiPatch } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
@@ -19,6 +20,7 @@ import {
 export function RepairJobsPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
 
   const [jobs, setJobs] = useState<ServiceRecord[]>([])
@@ -45,6 +47,16 @@ export function RepairJobsPage() {
   }, [loadJobs, syncTick])
 
   const quickUpdate = async (job: ServiceRecord, patch: Partial<ServiceRecord>) => {
+    const isDelivery = patch.delivery_status === 'delivered' || patch.status === 'delivered'
+    const ok = await confirm({
+      title: isDelivery ? 'Mark Delivered & Paid?' : 'Update Repair Job Status?',
+      message: isDelivery
+        ? `Confirm marking repair "${job.job_number || job.mobile_model}" as Delivered & Paid (${formatINR(job.service_charge)})?`
+        : `Update status for "${job.job_number || job.mobile_model}"?`,
+      confirmLabel: isDelivery ? 'Mark Delivered & Paid' : 'Update Job',
+      tone: 'warning',
+    })
+    if (!ok) return
     try {
       await apiPatch(`/api/services/jobs/${job.id}`, patch)
       showToast(`Updated ${job.job_number || job.mobile_model}`, 'success')

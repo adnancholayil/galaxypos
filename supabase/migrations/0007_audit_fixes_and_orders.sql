@@ -1,6 +1,6 @@
 -- GALAXY MOBILES POS — 0007_audit_fixes_and_orders.sql
 -- Safe, additive, backward-compatible migration for Orders/To-Do tracking,
--- dynamic Brands/Models/Dropdown catalog options, and transactional helpers.
+-- dynamic Brands/Models/Subcategory catalog options, and transactional indexes.
 
 -- 1. Shop Orders / To-Do table (7-day order history support)
 CREATE TABLE IF NOT EXISTS public.shop_orders (
@@ -50,21 +50,39 @@ ALTER TABLE public.catalog_options ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.catalog_options FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.catalog_options TO service_role;
 
--- 3. Backfill initial Brands and Models safely from existing products
-INSERT INTO public.catalog_options (shop_id, option_type, name, parent_brand)
-SELECT DISTINCT p.shop_id, 'brand', TRIM(p.brand), ''
-FROM public.products p
-WHERE TRIM(COALESCE(p.brand, '')) <> ''
-ON CONFLICT (shop_id, option_type, name) DO NOTHING;
+-- 3. Safely backfill initial Brands, Models & Subcategories from existing products
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'brand'
+  ) THEN
+    INSERT INTO public.catalog_options (shop_id, option_type, name, parent_brand)
+    SELECT DISTINCT p.shop_id, 'brand', TRIM(p.brand), ''
+    FROM public.products p
+    WHERE TRIM(COALESCE(p.brand, '')) <> ''
+    ON CONFLICT (shop_id, option_type, name) DO NOTHING;
+  END IF;
 
-INSERT INTO public.catalog_options (shop_id, option_type, name, parent_brand)
-SELECT DISTINCT p.shop_id, 'model', TRIM(p.model), TRIM(COALESCE(p.brand, ''))
-FROM public.products p
-WHERE TRIM(COALESCE(p.model, '')) <> ''
-ON CONFLICT (shop_id, option_type, name) DO NOTHING;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'model'
+  ) THEN
+    INSERT INTO public.catalog_options (shop_id, option_type, name, parent_brand)
+    SELECT DISTINCT p.shop_id, 'model', TRIM(p.model), TRIM(COALESCE(p.brand, ''))
+    FROM public.products p
+    WHERE TRIM(COALESCE(p.model, '')) <> ''
+    ON CONFLICT (shop_id, option_type, name) DO NOTHING;
+  END IF;
 
-INSERT INTO public.catalog_options (shop_id, option_type, name, parent_brand)
-SELECT DISTINCT p.shop_id, 'accessory_type', TRIM(p.accessory_type), ''
-FROM public.products p
-WHERE TRIM(COALESCE(p.accessory_type, '')) <> ''
-ON CONFLICT (shop_id, option_type, name) DO NOTHING;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'subcategory'
+  ) THEN
+    INSERT INTO public.catalog_options (shop_id, option_type, name, parent_brand)
+    SELECT DISTINCT p.shop_id, 'accessory_type', TRIM(p.subcategory), ''
+    FROM public.products p
+    WHERE TRIM(COALESCE(p.subcategory, '')) <> ''
+    ON CONFLICT (shop_id, option_type, name) DO NOTHING;
+  END IF;
+END $$;

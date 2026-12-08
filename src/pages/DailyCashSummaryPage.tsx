@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, Download, Lock, Printer, Wallet } from 'lucide-react'
 import { jsPDF } from 'jspdf'
 import { apiGet, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime, roundMoney, toISTDateString } from '../lib/format'
@@ -23,6 +24,7 @@ interface CashPreview {
 export function DailyCashSummaryPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const [date, setDate] = useState(() => toISTDateString())
   const [preview, setPreview] = useState<CashPreview>({
     cash_sales: 0,
@@ -130,6 +132,13 @@ export function DailyCashSummaryPage() {
   const handleCloseDay = async (e: React.FormEvent) => {
     e.preventDefault()
     if (closedRecord) return
+    const ok = await confirm({
+      title: 'Close & Lock Daily Cash Register?',
+      message: `Warning: Lock daily cash closing for ${date} with counted cash ${formatINR(actualNum)} (Difference: ${formatINR(cashDifference)})? Closed days cannot be edited.`,
+      confirmLabel: 'Lock & Close Day',
+      tone: 'warning',
+    })
+    if (!ok) return
     setClosing(true)
     try {
       await apiPost('/api/cash-closing', {

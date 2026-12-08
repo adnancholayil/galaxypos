@@ -2163,13 +2163,20 @@ export async function handleApiRequest(req, res) {
         const { data, error } = await query
         if (error) {
           if (missingOptionsTable(error)) {
-            const { data: prodRows } = await db
+            let prodRows = []
+            const subRes = await db
               .from('products')
-              .select('brand, model, accessory_type')
+              .select('brand, model, subcategory')
               .eq('shop_id', shopId)
+            if (subRes.error) {
+              const basicRes = await db.from('products').select('brand, model').eq('shop_id', shopId)
+              prodRows = basicRes.data || []
+            } else {
+              prodRows = subRes.data || []
+            }
             const fallback = []
             const seen = new Set()
-            for (const p of prodRows || []) {
+            for (const p of prodRows) {
               const addOpt = (t, n, pb = '') => {
                 const name = String(n || '').trim()
                 if (!name || seen.has(`${t}:${name.toLowerCase()}`)) return
@@ -2178,7 +2185,7 @@ export async function handleApiRequest(req, res) {
               }
               addOpt('brand', p.brand)
               addOpt('model', p.model, p.brand || '')
-              addOpt('accessory_type', p.accessory_type)
+              if (p.subcategory) addOpt('accessory_type', p.subcategory)
             }
             return sendJson(res, 200, { options: fallback, migrationRequired: true })
           }
@@ -2245,6 +2252,65 @@ export async function handleApiRequest(req, res) {
         if (error) throw error
         return sendJson(res, 200, { deleted: true })
       }
+    }
+
+    // ------------------------------------------------------------------
+    // Clear Shop Data / Database Reset (Preserves Shop Profile, Settings & Auth)
+    // ------------------------------------------------------------------
+    if (method === 'POST' && pathname === '/api/shop/clear-data') {
+      const b = await readJsonBody(req)
+      const scope = b.scope === 'all' ? 'all' : 'transactions'
+      const deletedTables = []
+
+      const safeDeleteByShop = async (table, optional = false) => {
+        const { error } = await db.from(table).delete().eq('shop_id', shopId)
+        if (error) {
+          const isMissing = error.code === '42P01' || error.code === 'PGRST205' || String(error.message || '').includes(table)
+          if (optional && isMissing) return
+          throw error
+        }
+        deletedTables.push(table)
+      }
+
+      // 1. Detach or delete IMEIs referencing sales/purchases first
+      if (scope === 'transactions') {
+        await db
+          .from('product_imeis')
+          .update({ sale_id: null, purchase_id: null, sold_at: null, status: 'available' })
+          .eq('shop_id', shopId)
+      }
+
+      // 2. Delete transactional records in FK dependency order
+      await safeDeleteByShop('payments')
+      await safeDeleteByShop('sales_returns')
+      await safeDeleteByShop('exchanges')
+      await safeDeleteByShop('sale_items')
+      await safeDeleteByShop('sales')
+      await safeDeleteByShop('purchase_items')
+      await safeDeleteByShop('purchases')
+      await safeDeleteByShop('service_records')
+      await safeDeleteByShop('stock_transfers')
+      await safeDeleteByShop('stock_movements')
+      await safeDeleteByShop('expenses')
+      await safeDeleteByShop('daily_cash_closings')
+      await safeDeleteByShop('notifications')
+      await safeDeleteByShop('shop_orders', true)
+
+      // 3. For full shop reset, clear master catalog & directory tables
+      if (scope === 'all') {
+        await safeDeleteByShop('product_imeis')
+        await safeDeleteByShop('location_stock')
+        await safeDeleteByShop('product_variants')
+        await safeDeleteByShop('products')
+        await safeDeleteByShop('stock_locations')
+        await safeDeleteByShop('product_categories')
+        await safeDeleteByShop('customers')
+        await safeDeleteByShop('suppliers')
+        await safeDeleteByShop('services')
+        await safeDeleteByShop('catalog_options', true)
+      }
+
+      return sendJson(res, 200, { cleared: true, scope, deletedTables })
     }
 
     return sendJson(res, 404, { error: `API endpoint not found: ${method} ${pathname}` })

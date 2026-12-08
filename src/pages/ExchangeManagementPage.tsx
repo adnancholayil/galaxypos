@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { ArrowLeftRight, Plus } from 'lucide-react'
 import { apiGet, apiPost } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, formatISTDateTime } from '../lib/format'
@@ -20,6 +21,7 @@ import {
 export function ExchangeManagementPage() {
   const { health, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
 
   const [exchanges, setExchanges] = useState<ExchangeRecord[]>([])
   const [products, setProducts] = useState<Product[]>([])
@@ -67,6 +69,13 @@ export function ExchangeManagementPage() {
     if (!returnedId || !replacementId) return
     const retProd = products.find((p) => p.id === returnedId)
     const repProd = products.find((p) => p.id === replacementId)
+    const ok = await confirm({
+      title: 'Confirm Product Exchange?',
+      message: `Swap "${retProd?.name || 'Returned Item'}" for "${repProd?.name || 'Replacement Item'}" (Net difference: ${formatINR(netDiff)})?`,
+      confirmLabel: 'Confirm Exchange',
+      tone: 'warning',
+    })
+    if (!ok) return
 
     setSubmitting(true)
     try {

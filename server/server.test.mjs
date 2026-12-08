@@ -280,7 +280,7 @@ describe('Server Data Access Layer & Security Checks', () => {
     expect(parsed.rows[0].Name).toBe('TestControlChar')
   })
 
-  it('enforces auth on new /api/orders, /api/catalog-options, and /api/categories/:id routes', async () => {
+  it('enforces auth on new /api/orders, /api/catalog-options, /api/categories/:id, and /api/shop/clear-data routes and checks 0007 migration safety', async () => {
     const prevUrl = process.env.SUPABASE_URL
     const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY
     process.env.SUPABASE_URL = 'https://eqvcnszbasonmnyybgls.supabase.co'
@@ -289,9 +289,18 @@ describe('Server Data Access Layer & Security Checks', () => {
     const r1 = await createMockReqRes('GET', '/api/orders')
     const r2 = await createMockReqRes('GET', '/api/catalog-options')
     const r3 = await createMockReqRes('PATCH', '/api/categories/11111111-1111-1111-1111-111111111111', JSON.stringify({ name: 'Test' }))
+    const r4 = await createMockReqRes('POST', '/api/shop/clear-data', JSON.stringify({ scope: 'transactions' }))
     expect(r1.statusCode).toBe(401)
     expect(r2.statusCode).toBe(401)
     expect(r3.statusCode).toBe(401)
+    expect(r4.statusCode).toBe(401)
+
+    const migration0007 = fs.readFileSync(
+      path.join(process.cwd(), 'supabase', 'migrations', '0007_audit_fixes_and_orders.sql'),
+      'utf8'
+    )
+    expect(migration0007).not.toMatch(/p\.accessory_type/)
+    expect(migration0007).toMatch(/information_schema\.columns/)
 
     if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl
     else delete process.env.SUPABASE_URL

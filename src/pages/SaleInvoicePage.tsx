@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { CreditCard, Download, MessageCircle, Printer, RefreshCw, RotateCcw, Smartphone } from 'lucide-react'
 import { apiGet, apiPost } from '../lib/api'
 import { readCache } from '../lib/offlineQueue'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { downloadSaleInvoicePdf } from '../lib/invoicePdf'
@@ -23,6 +24,7 @@ export function SaleInvoicePage() {
   const { id } = useParams<{ id: string }>()
   const { shop, loading: shopLoading, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
 
   const [sale, setSale] = useState<Sale | null>(null)
@@ -99,6 +101,13 @@ export function SaleInvoicePage() {
   const handleCollectPayment = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!sale) return
+    const ok = await confirm({
+      title: 'Record Due Payment?',
+      message: `Record ${formatINR(Number(collectAmt || 0))} (${collectMethod.toUpperCase()}) against invoice ${sale.invoice_number}?`,
+      confirmLabel: 'Confirm Payment',
+      tone: 'primary',
+    })
+    if (!ok) return
     setCollecting(true)
     try {
       await apiPost(`/api/sales/${sale.id}/collect-payment`, {

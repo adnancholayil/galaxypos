@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from '../context/ThemeContext'
+import { ConfirmProvider } from '../context/ConfirmContext'
 import { ToastProvider } from '../context/ToastContext'
 import {
   clearSavedCart,
@@ -170,6 +171,7 @@ import { ProductDetailPage } from '../pages/ProductDetailPage'
 import { ProductsListPage } from '../pages/ProductsListPage'
 import { StockManagementPage } from '../pages/StockManagementPage'
 import { BarcodeManagementPage } from '../pages/BarcodeManagementPage'
+import { SettingsPage } from '../pages/SettingsPage'
 import { HomeOrdersSection } from '../components/HomeOrdersSection'
 import { apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
 
@@ -177,7 +179,9 @@ function wrap(ui: React.ReactElement) {
   return render(
     <ThemeProvider>
       <ToastProvider>
-        <MemoryRouter>{ui}</MemoryRouter>
+        <ConfirmProvider>
+          <MemoryRouter>{ui}</MemoryRouter>
+        </ConfirmProvider>
       </ToastProvider>
     </ThemeProvider>
   )
@@ -323,12 +327,14 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     const { unmount } = render(
       <ThemeProvider>
         <ToastProvider>
-          <MemoryRouter initialEntries={['/products/new']}>
-            <Routes>
-              <Route path="/products/new" element={<ProductFormPage />} />
-              <Route path="/products/:id" element={<div>Created Detail Route</div>} />
-            </Routes>
-          </MemoryRouter>
+          <ConfirmProvider>
+            <MemoryRouter initialEntries={['/products/new']}>
+              <Routes>
+                <Route path="/products/new" element={<ProductFormPage />} />
+                <Route path="/products/:id" element={<div>Created Detail Route</div>} />
+              </Routes>
+            </MemoryRouter>
+          </ConfirmProvider>
         </ToastProvider>
       </ThemeProvider>
     )
@@ -343,6 +349,8 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     fireEvent.change(screen.getByLabelText(/Product Image URL/i), { target: { value: 'https://example.com/s24.png' } })
     fireEvent.change(screen.getByLabelText(/Product Description \/ Notes/i), { target: { value: 'Sealed Indian unit' } })
     fireEvent.click(screen.getByRole('button', { name: /Create Product/i }))
+    expect(await screen.findByText('Add New Product?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Add/i }))
 
     await waitFor(() =>
       expect(apiPost).toHaveBeenCalledWith(
@@ -365,18 +373,23 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     const editRender = render(
       <ThemeProvider>
         <ToastProvider>
-          <MemoryRouter initialEntries={['/products/prod-1/edit']}>
-            <Routes>
-              <Route path="/products/:id/edit" element={<ProductFormPage />} />
-              <Route path="/products/:id" element={<div>Updated Detail Route</div>} />
-            </Routes>
-          </MemoryRouter>
+          <ConfirmProvider>
+            <MemoryRouter initialEntries={['/products/prod-1/edit']}>
+              <Routes>
+                <Route path="/products/:id/edit" element={<ProductFormPage />} />
+                <Route path="/products/:id" element={<div>Updated Detail Route</div>} />
+              </Routes>
+            </MemoryRouter>
+          </ConfirmProvider>
         </ToastProvider>
       </ThemeProvider>
     )
     expect(await screen.findByDisplayValue('Samsung Galaxy A55 5G')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(/Warranty Terms \/ Notes/i), { target: { value: 'Updated 24M Warranty' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }))
+    expect(await screen.findByText('Save Product Changes?')).toBeInTheDocument()
+    const saveBtns = screen.getAllByRole('button', { name: /Save Changes/i })
+    fireEvent.click(saveBtns[saveBtns.length - 1])
     await waitFor(() =>
       expect(apiPatch).toHaveBeenCalledWith(
         '/api/products/prod-1',
@@ -472,6 +485,13 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     wrap(<HomeOrdersSection />)
     expect(await screen.findByText('iPhone 15 OLED Display')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Ordered/i }))
+    expect(await screen.findByText('Mark Order as Ordered?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }))
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/orders/ord-1', { status: 'ordered' })
+
+    fireEvent.click(screen.getByRole('button', { name: /Ordered/i }))
+    expect(await screen.findByText('Mark Order as Ordered?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Mark Ordered/i }))
 
     await waitFor(() => {
       expect(apiPatch).toHaveBeenCalledWith('/api/orders/ord-1', { status: 'ordered' })
@@ -536,5 +556,42 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     expect(screen.queryByLabelText(/IMEI Number/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/^RAM$/i)).not.toBeInTheDocument()
     expect(screen.getByLabelText(/Accessory Subcategory \/ Type/i)).toBeInTheDocument()
+  })
+
+  it('blocks Clear Data confirm button for 3 seconds before executing /api/shop/clear-data', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/api/categories') return { categories: [] }
+      if (path === '/api/catalog-options') return { options: [] }
+      return {}
+    })
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      cleared: true,
+      scope: 'transactions',
+      deletedTables: ['sales', 'payments'],
+    })
+
+    wrap(<SettingsPage />)
+    expect(await screen.findByText(/Danger Zone — Clear Shop Data/i)).toBeInTheDocument()
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /Clear Transactions & Logs/i }))
+      const lockedBtn = screen.getByRole('button', { name: /Confirm Locked \(3s\)/i })
+      expect(lockedBtn).toBeDisabled()
+
+      await React.act(async () => {
+        vi.advanceTimersByTime(3100)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const unlockedBtn = screen.getByRole('button', { name: /Confirm Clear Transactions/i })
+    expect(unlockedBtn).not.toBeDisabled()
+    fireEvent.click(unlockedBtn)
+
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith('/api/shop/clear-data', { scope: 'transactions' })
+    })
   })
 })

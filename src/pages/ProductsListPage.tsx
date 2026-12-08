@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Archive, Edit3, Eye, FileSpreadsheet, Package, PackagePlus, Search, Trash2 } from 'lucide-react'
 import { apiDelete, apiGetWithCache, apiPatch } from '../lib/api'
+import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { useDebouncedValue } from '../lib/hooks'
@@ -25,6 +26,7 @@ type SortKey = 'name_asc' | 'price_asc' | 'price_desc' | 'stock_asc' | 'newest'
 export function ProductsListPage() {
   const { health, isFeatureEnabled, isOnline, syncTick, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
+  const confirm = useConfirm()
   const navigate = useNavigate()
 
   const [products, setProducts] = useState<Product[]>([])
@@ -131,6 +133,15 @@ export function ProductsListPage() {
   }
 
   const handleArchiveToggle = async (p: Product) => {
+    const ok = await confirm({
+      title: p.is_active ? 'Archive Product?' : 'Restore Product?',
+      message: p.is_active
+        ? `Archive "${p.name}"? It will be hidden from active POS billing until restored.`
+        : `Restore "${p.name}" back to the active POS catalog?`,
+      confirmLabel: p.is_active ? 'Archive' : 'Restore',
+      tone: 'warning',
+    })
+    if (!ok) return
     try {
       await apiPatch(`/api/products/${p.id}`, { is_active: !p.is_active })
       showToast(p.is_active ? `"${p.name}" archived.` : `"${p.name}" restored.`, 'success')
