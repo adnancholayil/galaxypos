@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -16,7 +16,9 @@ import { useShop } from '../context/ShopContext'
 import { useDebouncedValue } from '../lib/hooks'
 import { formatINR } from '../lib/format'
 import type { Product } from '../types/database'
-import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
+const BarcodeScannerModal = lazy(() =>
+  import('../components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal }))
+)
 import {
   EmptyState,
   PageHeader,
@@ -301,12 +303,16 @@ export function ProductSearchPage() {
         </div>
       )}
 
-      <BarcodeScannerModal
-        open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        onDetected={(code) => setQuery(code)}
-        title="Scan Barcode / IMEI to Search"
-      />
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            open={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onDetected={(code) => setQuery(code)}
+            title="Scan Barcode / IMEI to Search"
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

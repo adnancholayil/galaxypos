@@ -5,7 +5,9 @@ import { useToast } from './ToastContext'
 import { useOnlineStatus } from '../lib/hooks'
 import {
   getQueuedOfflineBills,
+  readCache,
   removeQueuedOfflineBill,
+  writeCache,
   type QueuedOfflineBill,
 } from '../lib/offlineQueue'
 import type {
@@ -15,6 +17,7 @@ import type {
   FeatureSettings,
   ProductFieldSettings,
   Shop,
+  WeeklyBackupSettings,
 } from '../types/database'
 
 export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
@@ -65,6 +68,21 @@ export const DEFAULT_PRODUCT_FIELDS: ProductFieldSettings = {
   show_cost_in_search: true,
 }
 
+export const DEFAULT_WEEKLY_BACKUP: WeeklyBackupSettings = {
+  reminder_enabled: true,
+  auto_sync_google_sheet: true,
+  sheet_layout: 'single_partitioned',
+  datasets: ['sales', 'orders', 'products', 'purchases', 'expenses', 'payments'],
+  category_ids: [],
+  google_sheet_url:
+    'https://docs.google.com/spreadsheets/d/1df1Bw8ZuNmJNY9wjHC01tcTqmbEaNPj5IWYbAREosvY/edit?gid=0#gid=0',
+  apps_script_webhook_url:
+    'https://script.google.com/macros/s/AKfycbx3ny59HtDUcSGxh8hiqcD4eORc_GQDcpU3dXROeflIPEbjKGS372L1h65AgOyQ/exec',
+  last_backup_weekend_key: '',
+  last_auto_sync_week_key: '',
+  last_backup_at: '',
+}
+
 interface HealthStatus {
   ok: boolean
   configured: boolean
@@ -86,6 +104,7 @@ interface ShopContextValue {
   features: FeatureSettings
   dashboardWidgets: DashboardWidgetSettings
   productFields: ProductFieldSettings
+  weeklyBackup: WeeklyBackupSettings
   isFeatureEnabled: (key: keyof FeatureSettings) => boolean
   isFieldEnabled: (key: keyof ProductFieldSettings) => boolean
   refreshShop: () => Promise<void>
@@ -105,14 +124,17 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const { showToast } = useToast()
   const isOnline = useOnlineStatus()
 
-  const [shop, setShop] = useState<Shop | null>(null)
-  const [settings, setSettings] = useState<AppSetting[]>([])
+  const cachedBootstrap = readCache<{ shop?: Shop; settings?: AppSetting[]; notifications?: AppNotification[] }>('shop')
+  const [shop, setShop] = useState<Shop | null>(() => cachedBootstrap?.shop || null)
+  const [settings, setSettings] = useState<AppSetting[]>(() => cachedBootstrap?.settings || [])
   const [health, setHealth] = useState<HealthStatus>({ ok: true, configured: true })
   const [accessError, setAccessError] = useState<string | null>(null)
-  const [notifications, setNotifications] = useState<AppNotification[]>([])
+  const [notifications, setNotifications] = useState<AppNotification[]>(
+    () => readCache<{ notifications?: AppNotification[] }>('notifications')?.notifications || cachedBootstrap?.notifications || []
+  )
   const [queuedBills, setQueuedBills] = useState<QueuedOfflineBill[]>(() => getQueuedOfflineBills())
   const [syncingOffline, setSyncingOffline] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => !cachedBootstrap?.shop)
   const [syncTick, setSyncTick] = useState(0)
 
   const refreshQueueState = useCallback(() => {
@@ -139,32 +161,36 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       return
     }
     try {
-      if (isOnline) {
-        const h = await apiGet<HealthStatus>('/api/health')
-        setHealth(h)
-        if (!h.configured || !h.ok) {
-          setLoading(false)
-          return
-        }
-      }
-      const { data } = await apiGetWithCache<{ shop: Shop; settings: AppSetting[] }>(
-        'shop',
-        '/api/shop'
-      )
+      const { data } = await apiGetWithCache<{
+        shop: Shop
+        settings: AppSetting[]
+        notifications?: AppNotification[]
+      }>('shop', '/api/shop')
       setAccessError(null)
+      setHealth({ ok: true, configured: true })
       setShop(data.shop)
       setSettings(data.settings || [])
-      await refreshNotifications()
+      if (Array.isArray(data.notifications)) {
+        setNotifications(data.notifications)
+        writeCache('notifications', { notifications: data.notifications })
+      } else {
+        await refreshNotifications()
+      }
     } catch (err) {
       if (err instanceof HttpError && err.status === 403) {
         setAccessError(err.message)
         setHealth({ ok: false, configured: true, message: err.message })
       } else if (isOnline) {
-        setHealth({
-          ok: false,
-          configured: false,
-          message: err instanceof Error ? err.message : 'Unable to reach POS API server',
-        })
+        try {
+          const h = await apiGet<HealthStatus>('/api/health')
+          setHealth(h)
+        } catch {
+          setHealth({
+            ok: false,
+            configured: false,
+            message: err instanceof Error ? err.message : 'Unable to reach POS API server',
+          })
+        }
       }
     } finally {
       setLoading(false)
@@ -258,6 +284,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     'product_fields',
     DEFAULT_PRODUCT_FIELDS as unknown as ProductFieldSettings & Record<string, unknown>
   )
+  const weeklyBackup = getSettingValue<WeeklyBackupSettings & Record<string, unknown>>(
+    'weekly_backup',
+    DEFAULT_WEEKLY_BACKUP as unknown as WeeklyBackupSettings & Record<string, unknown>
+  )
   const isFeatureEnabled = useCallback(
     (key: keyof FeatureSettings) => Boolean(features[key]),
     [features]
@@ -286,6 +316,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         features,
         dashboardWidgets,
         productFields,
+        weeklyBackup,
         isFeatureEnabled,
         isFieldEnabled,
         refreshShop,

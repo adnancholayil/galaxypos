@@ -155,14 +155,7 @@ function readZipEntries(buffer) {
   return entries
 }
 
-/**
- * Generates an Excel (.xlsx) Buffer from an array of plain objects.
- */
-export function rowsToXlsxBuffer(rows, sheetName = 'Sheet1') {
-  const list = Array.isArray(rows) ? rows : []
-  const headers = list.length > 0 ? Object.keys(list[0]) : ['Empty']
-  const safeSheet = String(sheetName || 'Sheet1').replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Sheet1'
-
+function buildWorksheetXml(rows, grid) {
   const xmlRows = []
   const buildCell = (rIdx, cIdx, val) => {
     const ref = `${colLetter(cIdx)}${rIdx + 1}`
@@ -176,16 +169,57 @@ export function rowsToXlsxBuffer(rows, sheetName = 'Sheet1') {
     return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(text)}</t></is></c>`
   }
 
-  xmlRows.push(`<row r="1">${headers.map((h, ci) => buildCell(0, ci, h)).join('')}</row>`)
-  for (let ri = 0; ri < list.length; ri++) {
-    const rowObj = list[ri]
-    const cells = headers.map((h, ci) => buildCell(ri + 1, ci, rowObj[h])).join('')
-    xmlRows.push(`<row r="${ri + 2}">${cells}</row>`)
+  if (Array.isArray(grid) && grid.length > 0) {
+    for (let ri = 0; ri < grid.length; ri++) {
+      const rowArr = Array.isArray(grid[ri]) ? grid[ri] : [grid[ri]]
+      const cells = rowArr.map((val, ci) => buildCell(ri, ci, val)).join('')
+      xmlRows.push(`<row r="${ri + 1}">${cells}</row>`)
+    }
+  } else {
+    const list = Array.isArray(rows) ? rows : []
+    const headers = list.length > 0 ? Object.keys(list[0]) : ['Empty']
+    xmlRows.push(`<row r="1">${headers.map((h, ci) => buildCell(0, ci, h)).join('')}</row>`)
+    for (let ri = 0; ri < list.length; ri++) {
+      const rowObj = list[ri]
+      const cells = headers.map((h, ci) => buildCell(ri + 1, ci, rowObj[h])).join('')
+      xmlRows.push(`<row r="${ri + 2}">${cells}</row>`)
+    }
   }
 
-  const sheetXml =
+  return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${xmlRows.join('')}</sheetData></worksheet>`
+  )
+}
+
+/**
+ * Generates a multi-sheet or partitioned single-sheet Excel (.xlsx) Buffer.
+ */
+export function sheetsToXlsxBuffer(sheets) {
+  const inputSheets = Array.isArray(sheets) && sheets.length > 0 ? sheets : [{ name: 'Sheet1', rows: [] }]
+  const usedNames = new Set()
+  const normalized = inputSheets.map((s, idx) => {
+    let base = String(s?.name || `Sheet${idx + 1}`).replace(/[\\/?*[\]:]/g, '').trim().slice(0, 31) || `Sheet${idx + 1}`
+    let unique = base
+    let suffix = 2
+    while (usedNames.has(unique.toLowerCase())) {
+      const tag = `_${suffix++}`
+      unique = `${base.slice(0, 31 - tag.length)}${tag}`
+    }
+    usedNames.add(unique.toLowerCase())
+    return {
+      name: unique,
+      rows: Array.isArray(s?.rows) ? s.rows : [],
+      grid: Array.isArray(s?.grid) ? s.grid : null,
+    }
+  })
+
+  const overrides = normalized
+    .map(
+      (_s, idx) =>
+        `<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join('')
 
   const contentTypes =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -193,7 +227,7 @@ export function rowsToXlsxBuffer(rows, sheetName = 'Sheet1') {
     `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
     `<Default Extension="xml" ContentType="application/xml"/>` +
     `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-    `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+    overrides +
     `</Types>`
 
   const rootRels =
@@ -202,24 +236,47 @@ export function rowsToXlsxBuffer(rows, sheetName = 'Sheet1') {
     `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
     `</Relationships>`
 
+  const sheetsXml = normalized
+    .map((s, idx) => `<sheet name="${xmlEscape(s.name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`)
+    .join('')
+
   const workbookXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-    `<sheets><sheet name="${xmlEscape(safeSheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`
+    `<sheets>${sheetsXml}</sheets></workbook>`
+
+  const relsXml = normalized
+    .map(
+      (_s, idx) =>
+        `<Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>`
+    )
+    .join('')
 
   const workbookRels =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+    relsXml +
     `</Relationships>`
 
-  return buildZip([
+  const zipFiles = [
     { name: '[Content_Types].xml', data: contentTypes },
     { name: '_rels/.rels', data: rootRels },
     { name: 'xl/workbook.xml', data: workbookXml },
     { name: 'xl/_rels/workbook.xml.rels', data: workbookRels },
-    { name: 'xl/worksheets/sheet1.xml', data: sheetXml },
-  ])
+    ...normalized.map((s, idx) => ({
+      name: `xl/worksheets/sheet${idx + 1}.xml`,
+      data: buildWorksheetXml(s.rows, s.grid),
+    })),
+  ]
+
+  return buildZip(zipFiles)
+}
+
+/**
+ * Generates an Excel (.xlsx) Buffer from an array of plain objects.
+ */
+export function rowsToXlsxBuffer(rows, sheetName = 'Sheet1') {
+  return sheetsToXlsxBuffer([{ name: sheetName, rows }])
 }
 
 /**

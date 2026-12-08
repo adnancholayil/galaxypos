@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Edit3, Plus, Save, ScanBarcode, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
@@ -15,7 +15,9 @@ import type {
   Supplier,
   VariantQualityLevel,
 } from '../types/database'
-import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
+const BarcodeScannerModal = lazy(() =>
+  import('../components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal }))
+)
 import {
   PageHeader,
   PixelButton,
@@ -797,12 +799,16 @@ export function ProductFormPage() {
         </PixelCard>
       )}
 
-      <BarcodeScannerModal
-        open={Boolean(scannerTarget)}
-        onClose={handleCloseScanner}
-        onDetected={handleBarcodeDetected}
-        title={scannerTarget === 'imei' ? 'Scan IMEI Barcode' : 'Scan Product Barcode'}
-      />
+      {Boolean(scannerTarget) && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            open={Boolean(scannerTarget)}
+            onClose={handleCloseScanner}
+            onDetected={handleBarcodeDetected}
+            title={scannerTarget === 'imei' ? 'Scan IMEI Barcode' : 'Scan Product Barcode'}
+          />
+        </Suspense>
+      )}
 
       <PixelModal open={Boolean(editVar)} onClose={() => setEditVar(null)} title="Edit Variant">
         {editVar && (

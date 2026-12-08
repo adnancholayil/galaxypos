@@ -163,6 +163,7 @@ vi.mock('../context/ShopContext', async (importOriginal) => {
       features: actual.DEFAULT_FEATURE_SETTINGS,
       dashboardWidgets: actual.DEFAULT_DASHBOARD_WIDGETS,
       productFields: actual.DEFAULT_PRODUCT_FIELDS,
+      weeklyBackup: actual.DEFAULT_WEEKLY_BACKUP,
       isFeatureEnabled: () => true,
       isFieldEnabled: () => true,
       refreshShop: async () => {},
@@ -189,6 +190,7 @@ import { StockManagementPage } from '../pages/StockManagementPage'
 import { BarcodeManagementPage } from '../pages/BarcodeManagementPage'
 import { SettingsPage } from '../pages/SettingsPage'
 import { HomeOrdersSection } from '../components/HomeOrdersSection'
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
 import { apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
 
 function wrap(ui: React.ReactElement) {
@@ -530,6 +532,80 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     })
   })
 
+  it('copies uncompleted order product names as a numbered list in HomeOrdersSection', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    })
+
+    vi.mocked(apiGetWithCache).mockImplementation(async (key: string) => {
+      if (key === 'shop_orders') {
+        return {
+          data: {
+            orders: [
+              {
+                id: 'ord-1',
+                shop_id: 'shop-1',
+                item_name: 'iPhone 15 OLED Display',
+                customer_name: 'Riyas',
+                customer_phone: '',
+                quantity: 1,
+                notes: '',
+                status: 'pending',
+                ordered_at: null,
+                created_at: '2026-12-08T09:00:00Z',
+                updated_at: '2026-12-08T09:00:00Z',
+              },
+              {
+                id: 'ord-2',
+                shop_id: 'shop-1',
+                item_name: 'Samsung A55 Silicone Case',
+                customer_name: '',
+                customer_phone: '',
+                quantity: 2,
+                notes: '',
+                status: 'pending',
+                ordered_at: null,
+                created_at: '2026-12-08T09:30:00Z',
+                updated_at: '2026-12-08T09:30:00Z',
+              },
+            ],
+            history: [
+              {
+                id: 'ord-3',
+                shop_id: 'shop-1',
+                item_name: 'Redmi 13C Battery',
+                customer_name: '',
+                customer_phone: '',
+                quantity: 1,
+                notes: '',
+                status: 'ordered',
+                ordered_at: '2026-12-08T08:00:00Z',
+                created_at: '2026-12-08T07:00:00Z',
+                updated_at: '2026-12-08T08:00:00Z',
+              },
+            ],
+          },
+          fromCache: false,
+        }
+      }
+      return { data: {}, fromCache: false }
+    })
+
+    wrap(<HomeOrdersSection />)
+    expect(await screen.findByText('iPhone 15 OLED Display')).toBeInTheDocument()
+
+    const copyBtn = screen.getByRole('button', { name: /Copy List/i })
+    fireEvent.click(copyBtn)
+
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledWith(
+        '1. iPhone 15 OLED Display\n2. Samsung A55 Silicone Case'
+      )
+    })
+  })
+
   it('generates valid EAN-13 barcode and renders vector SVG labels on BarcodeManagementPage', async () => {
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/api/products') return { products: mockProducts }
@@ -648,5 +724,60 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
         },
       })
     })
+  })
+
+  it('configures Weekly Backup datasets and saves weekly_backup settings in SettingsPage', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/api/categories') return { categories: [{ id: 'cat-1', name: 'Smartphones', description: '', shop_id: 'shop-1', created_at: '', updated_at: '' }] }
+      if (path === '/api/catalog-options') return { options: [] }
+      return {}
+    })
+    vi.mocked(apiPatch).mockResolvedValueOnce({ shop: { id: 'shop-1', name: 'GALAXY MOBILES' } })
+
+    wrap(<SettingsPage />)
+    expect(await screen.findByText(/Weekly Backup & Google Sheets Export/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText(/Weekly Repair Jobs/i))
+    fireEvent.click(screen.getByLabelText(/Auto-Sync Sun 11:30 PM/i))
+    fireEvent.click(screen.getByRole('button', { name: /Save Weekly Settings/i }))
+
+    expect(await screen.findByText('Save Weekly Backup Settings?')).toBeInTheDocument()
+    const confirmBtns = screen.getAllByRole('button', { name: /^Save Weekly Settings$/i })
+    fireEvent.click(confirmBtns[confirmBtns.length - 1])
+
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenCalledWith('/api/shop', {
+        settingsUpdates: {
+          weekly_backup: expect.objectContaining({
+            auto_sync_google_sheet: false,
+            datasets: expect.arrayContaining(['sales', 'repair_jobs']),
+          }),
+        },
+      })
+    })
+  })
+
+  it('supports manual barcode fallback and Scan Photo controls in BarcodeScannerModal', async () => {
+    const onDetected = vi.fn()
+    const onClose = vi.fn()
+
+    wrap(
+      <BarcodeScannerModal
+        open={true}
+        onDetected={onDetected}
+        onClose={onClose}
+        title="Scan Test Barcode"
+      />
+    )
+
+    expect(await screen.findByText(/Camera access requires HTTPS or a supported browser/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Scan Photo/i })).toBeInTheDocument()
+
+    const input = screen.getByPlaceholderText(/Type or paste barcode number/i)
+    fireEvent.change(input, { target: { value: '  8806095512345  ' } })
+    fireEvent.click(screen.getByRole('button', { name: /Use Barcode/i }))
+
+    expect(onDetected).toHaveBeenCalledWith('8806095512345')
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

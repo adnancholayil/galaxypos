@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { handleApiRequest } from './router.mjs'
 import { getServerConfig } from './env.mjs'
 import vercelHandler, { normalizeVercelRequestUrl } from '../api/[...path].mjs'
-import { parseCsvText, parseXlsxBuffer, rowsToCsvText, rowsToXlsxBuffer } from './lib/xlsx.mjs'
+import { parseCsvText, parseXlsxBuffer, rowsToCsvText, rowsToXlsxBuffer, sheetsToXlsxBuffer } from './lib/xlsx.mjs'
 
 function createMockReqRes(method, url, body, headers = {}) {
   const req = new EventEmitter()
@@ -291,10 +291,45 @@ describe('Server Data Access Layer & Security Checks', () => {
     const r2 = await createMockReqRes('GET', '/api/catalog-options')
     const r3 = await createMockReqRes('PATCH', '/api/categories/11111111-1111-1111-1111-111111111111', JSON.stringify({ name: 'Test' }))
     const r4 = await createMockReqRes('POST', '/api/shop/clear-data', JSON.stringify({ scope: 'transactions' }))
+    const r5 = await createMockReqRes('POST', '/api/backup/weekly', JSON.stringify({ datasets: ['sales'] }))
+    const r6 = await createMockReqRes('GET', '/api/cron/weekly-backup')
     expect(r1.statusCode).toBe(401)
     expect(r2.statusCode).toBe(401)
     expect(r3.statusCode).toBe(401)
     expect(r4.statusCode).toBe(401)
+    expect(r5.statusCode).toBe(401)
+    expect(r6.statusCode).toBe(401)
+
+    const vercelCfgCron = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'vercel.json'), 'utf8'))
+    expect(vercelCfgCron.crons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/api/cron/weekly-backup', schedule: '0 18 * * 0' }),
+      ])
+    )
+
+    const multiBuf = sheetsToXlsxBuffer([
+      { name: 'Summary', rows: [{ Total: 5000 }] },
+      { name: 'Weekly_Sales', rows: [{ Invoice: 'GM-01', Amount: 5000 }] },
+    ])
+    expect(multiBuf.subarray(0, 2).toString('utf8')).toBe('PK')
+    expect(parseXlsxBuffer(multiBuf).rows[0].Total).toBe('5000')
+
+    const partitionedBuf = sheetsToXlsxBuffer([
+      {
+        name: 'Weekly_Backup',
+        grid: [
+          ['=== WEEKLY SUMMARY ==='],
+          ['Shop', 'Total'],
+          ['GALAXY MOBILES', 12000],
+          [],
+          ['=== WEEKLY SALES ==='],
+          ['Invoice', 'Customer'],
+          ['GM-101', 'Riyas'],
+        ],
+      },
+    ])
+    expect(partitionedBuf.subarray(0, 2).toString('utf8')).toBe('PK')
+    expect(parseXlsxBuffer(partitionedBuf).headers[0]).toBe('=== WEEKLY SUMMARY ===')
 
     const migration0007 = fs.readFileSync(
       path.join(process.cwd(), 'supabase', 'migrations', '0007_audit_fixes_and_orders.sql'),

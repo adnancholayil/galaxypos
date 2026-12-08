@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Check, ChevronDown, ClipboardList, History, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, ClipboardList, Copy, History, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { apiDelete, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useAuth } from '../context/AuthContext'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
@@ -94,12 +95,19 @@ export function HomeOrdersSection() {
   const { showToast } = useToast()
   const confirm = useConfirm()
 
-  const [pendingOrders, setPendingOrders] = useState<ShopOrder[]>([])
-  const [historyOrders, setHistoryOrders] = useState<ShopOrder[]>([])
+  const [pendingOrders, setPendingOrders] = useState<ShopOrder[]>(
+    () => readCache<{ orders?: ShopOrder[] }>('shop_orders')?.orders || []
+  )
+  const [historyOrders, setHistoryOrders] = useState<ShopOrder[]>(() => {
+    const cached = readCache<{ history?: ShopOrder[] }>('shop_orders')?.history || []
+    const cutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000
+    return cached.filter((h) => !h.ordered_at || new Date(h.ordered_at).getTime() >= cutoffMs)
+  })
   const [migrationRequired, setMigrationRequired] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [detailOrder, setDetailOrder] = useState<ShopOrder | null>(null)
+  const [copiedPendingList, setCopiedPendingList] = useState(false)
 
   const [itemName, setItemName] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -217,6 +225,39 @@ export function HomeOrdersSection() {
     }
   }
 
+  const uncompletedOrders = pendingOrders.filter((o) => o.status !== 'ordered')
+
+  const handleCopyPendingNames = async () => {
+    const names = uncompletedOrders
+      .map((o) => String(o.item_name || '').trim())
+      .filter((name) => name.length > 0)
+    if (names.length === 0) {
+      showToast('No uncompleted orders to copy', 'info')
+      return
+    }
+    const numberedList = names.map((name, idx) => `${idx + 1}. ${name}`).join('\n')
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(numberedList)
+      } else {
+        const textarea = document.createElement('textarea')
+        textarea.value = numberedList
+        textarea.setAttribute('readonly', '')
+        textarea.style.position = 'fixed'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        textarea.select()
+        document.execCommand('copy')
+        document.body.removeChild(textarea)
+      }
+      setCopiedPendingList(true)
+      window.setTimeout(() => setCopiedPendingList(false), 2000)
+      showToast(`Copied ${names.length} uncompleted product name${names.length === 1 ? '' : 's'}!`, 'success')
+    } catch {
+      showToast('Could not copy to clipboard', 'error')
+    }
+  }
+
   return (
     <section aria-label="Customer Orders & Stock Requests" className="space-y-3 rounded-2xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -233,10 +274,23 @@ export function HomeOrdersSection() {
             </p>
           </div>
         </div>
-        <PixelButton size="sm" onClick={() => setAddOpen(true)}>
-          <Plus className="h-3.5 w-3.5" />
-          Add Order
-        </PixelButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <PixelButton
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={uncompletedOrders.length === 0}
+            onClick={handleCopyPendingNames}
+            title="Copy uncompleted product names as a numbered list"
+          >
+            {copiedPendingList ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedPendingList ? 'Copied' : 'Copy List'}
+          </PixelButton>
+          <PixelButton size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            Add Order
+          </PixelButton>
+        </div>
       </div>
 
       {migrationRequired && (

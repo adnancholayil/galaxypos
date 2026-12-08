@@ -25,6 +25,12 @@
       ]
     }
   ],
+  "crons": [
+    {
+      "path": "/api/cron/weekly-backup",
+      "schedule": "0 18 * * 0"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",

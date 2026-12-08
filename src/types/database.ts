@@ -474,6 +474,30 @@ export interface DashboardWidgetSettings {
   show_quick_modules: boolean
 }
 
+export type WeeklyBackupDatasetKey =
+  | 'sales'
+  | 'orders'
+  | 'products'
+  | 'purchases'
+  | 'expenses'
+  | 'payments'
+  | 'repair_jobs'
+  | 'customers'
+  | 'suppliers'
+
+export interface WeeklyBackupSettings {
+  reminder_enabled: boolean
+  auto_sync_google_sheet: boolean
+  sheet_layout: 'single_partitioned' | 'multiple_tabs'
+  datasets: WeeklyBackupDatasetKey[]
+  category_ids: string[]
+  google_sheet_url: string
+  apps_script_webhook_url: string
+  last_backup_weekend_key: string
+  last_auto_sync_week_key?: string
+  last_backup_at: string
+}
+
 export interface ExchangeRecord {
   id: string
   shop_id: string

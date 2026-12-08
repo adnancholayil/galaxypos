@@ -1,5 +1,6 @@
 import { getServerConfig } from './env.mjs'
 import { getSingleShop, getSingleShopId, getSupabaseAdmin } from './supabaseAdmin.mjs'
+import { sheetsToXlsxBuffer } from './lib/xlsx.mjs'
 import { handleInventoryRoutes } from './routes/inventory.mjs'
 import { handleOperationsRoutes } from './routes/operations.mjs'
 
@@ -77,9 +78,9 @@ function resolveActorName(req, user, bodyName) {
 function isMissingCreatorColumnErr(err) {
   return Boolean(
     err &&
-      (err.code === '42703' ||
-        err.code === 'PGRST204' ||
-        /created_by_name/i.test(String(err.message || '')))
+    (err.code === '42703' ||
+      err.code === 'PGRST204' ||
+      /created_by_name/i.test(String(err.message || '')))
   )
 }
 
@@ -108,6 +109,469 @@ async function attachCreatorName(db, table, id, shopId, actorName) {
     return data?.created_by_name || actorName
   } catch {
     return null
+  }
+}
+
+function getSundayAutoSyncKeyIST(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+  }).formatToParts(date)
+  const get = (t) => parts.find((p) => p.type === t)?.value || ''
+  const isoDate = `${get('year')}-${get('month')}-${get('day')}`
+  if (get('weekday') === 'Mon') {
+    const prevSun = new Date(new Date(`${isoDate}T12:00:00+05:30`).getTime() - 24 * 60 * 60 * 1000)
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(prevSun)
+  }
+  return isoDate
+}
+
+const DEFAULT_WEEKLY_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbx3ny59HtDUcSGxh8hiqcD4eORc_GQDcpU3dXROeflIPEbjKGS372L1h65AgOyQ/exec'
+
+function formatPartitionedSingleSheet(shop, periodStart, periodEnd, summary, datasetSet, data) {
+  const {
+    salesRows,
+    ordersRows,
+    productsRows,
+    catNameById,
+    purchasesRows,
+    expensesRows,
+    paymentsRows,
+    repairsRows,
+    customersRows,
+    suppliersRows,
+  } = data
+
+  const grid = []
+  const flatRows = []
+  const sections = [
+    {
+      title: '1. WEEKLY SUMMARY',
+      headers: ['Shop', 'Period Start', 'Period End', 'Sales Count', 'Sales Total', 'Gross Profit', 'Purchases Total', 'Expenses Total', 'Repairs Total', 'Orders Count', 'Products Count', 'Stock Value'],
+      rows: [
+        [
+          summary.shop_name,
+          summary.period_start,
+          summary.period_end,
+          summary.weekly_sales_count,
+          summary.weekly_sales_total,
+          summary.weekly_gross_profit,
+          summary.weekly_purchases_total,
+          summary.weekly_expenses_total,
+          summary.weekly_repairs_total,
+          summary.weekly_orders_count,
+          summary.products_count,
+          summary.stock_value,
+        ],
+      ],
+    },
+  ]
+
+  if (datasetSet.has('sales')) {
+    sections.push({
+      title: `2. WEEKLY SALES & BILLS (${salesRows.length})`,
+      headers: ['Invoice #', 'Date', 'Customer', 'Phone', 'Subtotal', 'Discount', 'Tax', 'Total', 'Paid', 'Balance Due', 'Method', 'Status', 'Created By'],
+      rows: salesRows.map((s) => [
+        s.invoice_number,
+        s.sale_date,
+        s.customer_name || 'Walk-in',
+        s.customer_phone || '',
+        roundMoney(s.subtotal),
+        roundMoney(s.discount),
+        roundMoney(s.tax_amount),
+        roundMoney(s.total_amount),
+        roundMoney(s.paid_amount),
+        roundMoney(s.balance_due),
+        s.payment_method,
+        s.status,
+        s.created_by_name || '',
+      ]),
+    })
+  }
+
+  if (datasetSet.has('orders')) {
+    sections.push({
+      title: `3. WEEKLY ORDERS & TO-DO (${ordersRows.length})`,
+      headers: ['Item Name', 'Qty', 'Customer', 'Phone', 'Status', 'Notes', 'Ordered At', 'Created At', 'Created By'],
+      rows: ordersRows.map((o) => [
+        o.item_name,
+        o.quantity,
+        o.customer_name || '',
+        o.customer_phone || '',
+        o.status,
+        o.notes || '',
+        o.ordered_at || '',
+        o.created_at,
+        o.created_by_name || '',
+      ]),
+    })
+  }
+
+  if (datasetSet.has('products')) {
+    sections.push({
+      title: `4. PRODUCTS & STOCK (${productsRows.length})`,
+      headers: ['Product Name', 'Type', 'Category', 'Brand', 'Model', 'SKU', 'Barcode', 'Purchase Price', 'Selling Price', 'Stock Qty', 'Min Stock'],
+      rows: productsRows.map((p) => [
+        p.name,
+        p.product_type,
+        p.category_id ? catNameById[p.category_id] || '' : '',
+        p.brand || '',
+        p.model || '',
+        p.sku,
+        p.barcode || '',
+        roundMoney(p.purchase_price),
+        roundMoney(p.selling_price),
+        p.quantity,
+        p.min_stock_level,
+      ]),
+    })
+  }
+
+  if (datasetSet.has('purchases')) {
+    sections.push({
+      title: `5. WEEKLY PURCHASES (${purchasesRows.length})`,
+      headers: ['Invoice #', 'Date', 'Supplier', 'Total', 'Paid', 'Status', 'Method', 'Notes', 'Created By'],
+      rows: purchasesRows.map((p) => [
+        p.invoice_number,
+        p.purchase_date,
+        p.supplier_name || 'Direct',
+        roundMoney(p.total_amount),
+        roundMoney(p.paid_amount),
+        p.payment_status,
+        p.payment_method,
+        p.notes || '',
+        p.created_by_name || '',
+      ]),
+    })
+  }
+
+  if (datasetSet.has('expenses')) {
+    sections.push({
+      title: `6. WEEKLY EXPENSES (${expensesRows.length})`,
+      headers: ['Date', 'Title', 'Category', 'Amount', 'Method', 'Notes', 'Created By'],
+      rows: expensesRows.map((e) => [
+        e.expense_date,
+        e.title,
+        e.category,
+        roundMoney(e.amount),
+        e.payment_method,
+        e.notes || '',
+        e.created_by_name || '',
+      ]),
+    })
+  }
+
+  if (datasetSet.has('payments')) {
+    sections.push({
+      title: `7. WEEKLY PAYMENTS (${paymentsRows.length})`,
+      headers: ['Paid At', 'Reference Type', 'Direction', 'Method', 'Amount', 'Status', 'Notes', 'Created By'],
+      rows: paymentsRows.map((p) => [
+        p.paid_at,
+        p.reference_type,
+        p.direction,
+        p.payment_method,
+        roundMoney(p.amount),
+        p.payment_status,
+        p.notes || '',
+        p.created_by_name || '',
+      ]),
+    })
+  }
+
+  if (datasetSet.has('repair_jobs')) {
+    sections.push({
+      title: `8. WEEKLY REPAIR JOBS (${repairsRows.length})`,
+      headers: ['Job #', 'Date', 'Customer', 'Phone', 'Brand', 'Model', 'Service', 'Charge', 'Status', 'Delivery', 'Created By'],
+      rows: repairsRows.map((r) => [
+        r.job_number,
+        r.service_date,
+        r.customer_name || '',
+        r.customer_phone || '',
+        r.device_brand || '',
+        r.mobile_model || '',
+        r.service_name || '',
+        roundMoney(r.service_charge),
+        r.status,
+        r.delivery_status || '',
+        r.created_by_name || '',
+      ]),
+    })
+  }
+
+  if (datasetSet.has('customers')) {
+    sections.push({
+      title: `9. CUSTOMERS (${customersRows.length})`,
+      headers: ['Name', 'Phone', 'Email', 'Address', 'Notes'],
+      rows: customersRows.map((c) => [c.name, c.phone || '', c.email || '', c.address || '', c.notes || '']),
+    })
+  }
+
+  if (datasetSet.has('suppliers')) {
+    sections.push({
+      title: `10. SUPPLIERS (${suppliersRows.length})`,
+      headers: ['Name', 'Company', 'Phone', 'GSTIN', 'Email', 'Address'],
+      rows: suppliersRows.map((s) => [s.name, s.company_name || '', s.contact_number || '', s.gstin || '', s.email || '', s.address || '']),
+    })
+  }
+
+  const maxDataCols = Math.max(12, ...sections.map((s) => s.headers.length))
+
+  grid.push([`${shop.name} - WEEKLY BACKUP (${periodStart} to ${periodEnd})`])
+  grid.push([])
+
+  const pushFlatRow = (sectionTag, cols) => {
+    const obj = { Section: sectionTag }
+    for (let i = 0; i < maxDataCols; i++) {
+      obj[`Col_${i + 1}`] = cols[i] !== undefined ? cols[i] : ''
+    }
+    flatRows.push(obj)
+  }
+
+  pushFlatRow('BACKUP INFO', [`${shop.name} (${periodStart} to ${periodEnd})`, `Exported: ${summary.exported_at}`])
+  pushFlatRow('', [])
+
+  for (const sec of sections) {
+    grid.push([`=== ${sec.title} ===`])
+    grid.push(sec.headers)
+    pushFlatRow(`=== ${sec.title} ===`, [])
+    pushFlatRow('COLUMNS', sec.headers)
+    if (sec.rows.length === 0) {
+      grid.push(['No records for this period'])
+      pushFlatRow('EMPTY', ['No records for this period'])
+    } else {
+      for (const r of sec.rows) {
+        grid.push(r)
+        pushFlatRow(sec.title.split(' ')[1] || 'DATA', r)
+      }
+    }
+    grid.push([])
+    pushFlatRow('', [])
+  }
+
+  return [{ name: 'Weekly_Backup', partitioned: true, grid, rows: flatRows }]
+}
+
+async function buildWeeklyBackupPayload(db, shop, shopId, { startDate, endDate, datasets, categoryIds, sheetLayout }) {
+  const effectiveEnd =
+    String(endDate || '').trim() ||
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+  const startDefault = new Date(new Date(`${effectiveEnd}T12:00:00+05:30`).getTime() - 6 * 24 * 60 * 60 * 1000)
+  const effectiveStart =
+    String(startDate || '').trim() ||
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(startDefault)
+  const { startUtc, endUtc } = istRangeUtc(effectiveStart, effectiveEnd)
+
+  const datasetList =
+    Array.isArray(datasets) && datasets.length > 0
+      ? datasets
+      : ['sales', 'orders', 'products', 'purchases', 'expenses', 'payments']
+  const datasetSet = new Set(datasetList)
+  const catFilter = Array.isArray(categoryIds) ? categoryIds.filter(Boolean) : []
+
+  const [
+    salesRes,
+    ordersRes,
+    productsRes,
+    purchasesRes,
+    expensesRes,
+    paymentsRes,
+    repairsRes,
+    customersRes,
+    suppliersRes,
+    catsRes,
+  ] = await Promise.all([
+    datasetSet.has('sales')
+      ? db
+          .from('sales')
+          .select('*')
+          .eq('shop_id', shopId)
+          .gte('sale_date', startUtc)
+          .lte('sale_date', endUtc)
+          .order('sale_date', { ascending: false })
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('orders')
+      ? db
+          .from('shop_orders')
+          .select('*')
+          .eq('shop_id', shopId)
+          .gte('created_at', startUtc)
+          .lte('created_at', endUtc)
+          .order('created_at', { ascending: false })
+          .then((r) => (r.error ? { data: [] } : r))
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('products')
+      ? db
+          .from('products')
+          .select('*')
+          .eq('shop_id', shopId)
+          .eq('is_active', true)
+          .order('name')
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('purchases')
+      ? db
+          .from('purchases')
+          .select('*')
+          .eq('shop_id', shopId)
+          .gte('purchase_date', startUtc)
+          .lte('purchase_date', endUtc)
+          .order('purchase_date', { ascending: false })
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('expenses')
+      ? db
+          .from('expenses')
+          .select('*')
+          .eq('shop_id', shopId)
+          .gte('expense_date', startUtc)
+          .lte('expense_date', endUtc)
+          .order('expense_date', { ascending: false })
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('payments')
+      ? db
+          .from('payments')
+          .select('*')
+          .eq('shop_id', shopId)
+          .gte('paid_at', startUtc)
+          .lte('paid_at', endUtc)
+          .order('paid_at', { ascending: false })
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('repair_jobs')
+      ? db
+          .from('service_records')
+          .select('*')
+          .eq('shop_id', shopId)
+          .gte('service_date', startUtc)
+          .lte('service_date', endUtc)
+          .order('service_date', { ascending: false })
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('customers')
+      ? db.from('customers').select('*').eq('shop_id', shopId).order('name')
+      : Promise.resolve({ data: [] }),
+    datasetSet.has('suppliers')
+      ? db.from('suppliers').select('*').eq('shop_id', shopId).order('name')
+      : Promise.resolve({ data: [] }),
+    db.from('product_categories').select('id, name').eq('shop_id', shopId),
+  ])
+
+  const catNameById = Object.fromEntries((catsRes.data || []).map((c) => [c.id, c.name]))
+  const salesRows = salesRes.data || []
+  const ordersRows = ordersRes.data || []
+  const rawProducts = productsRes.data || []
+  const productsRows =
+    catFilter.length > 0
+      ? rawProducts.filter((p) => p.category_id && catFilter.includes(p.category_id))
+      : rawProducts
+  const purchasesRows = purchasesRes.data || []
+  const expensesRows = expensesRes.data || []
+  const paymentsRows = paymentsRes.data || []
+  const repairsRows = repairsRes.data || []
+  const customersRows = customersRes.data || []
+  const suppliersRows = suppliersRes.data || []
+
+  const completedSales = salesRows.filter((s) => s.status === 'completed')
+  const summary = {
+    shop_name: shop.name,
+    period_start: effectiveStart,
+    period_end: effectiveEnd,
+    weekly_sales_count: completedSales.length,
+    weekly_sales_total: roundMoney(completedSales.reduce((s, r) => s + Number(r.total_amount || 0), 0)),
+    weekly_gross_profit: roundMoney(completedSales.reduce((s, r) => s + Number(r.gross_profit || 0), 0)),
+    weekly_purchases_total: roundMoney(purchasesRows.reduce((s, r) => s + Number(r.total_amount || 0), 0)),
+    weekly_expenses_total: roundMoney(expensesRows.reduce((s, r) => s + Number(r.amount || 0), 0)),
+    weekly_repairs_total: roundMoney(repairsRows.reduce((s, r) => s + Number(r.service_charge || 0), 0)),
+    weekly_orders_count: ordersRows.length,
+    products_count: productsRows.length,
+    stock_value: roundMoney(
+      productsRows.reduce((s, p) => s + Number(p.purchase_price || 0) * Number(p.quantity || 0), 0)
+    ),
+    exported_at: new Date().toISOString(),
+  }
+
+  const useSinglePartitioned = sheetLayout !== 'multiple_tabs'
+  if (useSinglePartitioned) {
+    const sheets = formatPartitionedSingleSheet(shop, effectiveStart, effectiveEnd, summary, datasetSet, {
+      salesRows,
+      ordersRows,
+      productsRows,
+      catNameById,
+      purchasesRows,
+      expensesRows,
+      paymentsRows,
+      repairsRows,
+      customersRows,
+      suppliersRows,
+    })
+    return { periodStart: effectiveStart, periodEnd: effectiveEnd, summary, sheets, sheetLayout: 'single_partitioned' }
+  }
+
+  const sheets = [{ name: 'Summary', rows: [summary] }]
+  if (datasetSet.has('sales')) sheets.push({ name: 'Weekly_Sales', rows: salesRows })
+  if (datasetSet.has('orders')) sheets.push({ name: 'Weekly_Orders', rows: ordersRows })
+  if (datasetSet.has('products')) {
+    sheets.push({
+      name: 'Products_Stock',
+      rows: productsRows.map((p) => ({
+        ...p,
+        category_name: p.category_id ? catNameById[p.category_id] || '' : '',
+      })),
+    })
+  }
+  if (datasetSet.has('purchases')) sheets.push({ name: 'Weekly_Purchases', rows: purchasesRows })
+  if (datasetSet.has('expenses')) sheets.push({ name: 'Weekly_Expenses', rows: expensesRows })
+  if (datasetSet.has('payments')) sheets.push({ name: 'Weekly_Payments', rows: paymentsRows })
+  if (datasetSet.has('repair_jobs')) sheets.push({ name: 'Weekly_Repairs', rows: repairsRows })
+  if (datasetSet.has('customers')) sheets.push({ name: 'Customers', rows: customersRows })
+  if (datasetSet.has('suppliers')) sheets.push({ name: 'Suppliers', rows: suppliersRows })
+
+  return { periodStart: effectiveStart, periodEnd: effectiveEnd, summary, sheets, sheetLayout: 'multiple_tabs' }
+}
+
+async function markWeekendBackupInSettings(db, shopId, { weekendKey, autoSyncWeekKey }) {
+  if (!weekendKey && !autoSyncWeekKey) return
+  const { data: existingSetting } = await db
+    .from('app_settings')
+    .select('value')
+    .eq('shop_id', shopId)
+    .eq('key', 'weekly_backup')
+    .maybeSingle()
+  const prevVal = existingSetting?.value && typeof existingSetting.value === 'object' ? existingSetting.value : {}
+  await db.from('app_settings').upsert(
+    {
+      shop_id: shopId,
+      key: 'weekly_backup',
+      value: {
+        ...prevVal,
+        ...(weekendKey ? { last_backup_weekend_key: String(weekendKey) } : {}),
+        ...(autoSyncWeekKey ? { last_auto_sync_week_key: String(autoSyncWeekKey) } : {}),
+        last_backup_at: new Date().toISOString(),
+      },
+    },
+    { onConflict: 'shop_id,key' }
+  )
+}
+
+async function pushWeeklyToGoogleSheet(webhookUrl, { shopName, periodStart, periodEnd, summary, sheets }) {
+  const webhook = String(webhookUrl || '').trim()
+  if (!webhook.startsWith('https://script.google.com/macros/')) {
+    const err = new Error('Google Sheets Webhook URL must start with https://script.google.com/macros/')
+    err.statusCode = 400
+    throw err
+  }
+  const pushRes = await fetch(webhook, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shopName, periodStart, periodEnd, summary, sheets }),
+  })
+  if (!pushRes.ok) {
+    const text = await pushRes.text().catch(() => '')
+    const err = new Error(
+      `Google Apps Script returned ${pushRes.status}: ${text.slice(0, 180) || 'Failed to push sheet'}`
+    )
+    err.statusCode = 502
+    throw err
   }
 }
 
@@ -151,6 +615,57 @@ export async function handleApiRequest(req, res) {
     const db = getSupabaseAdmin()
     const cfg = getServerConfig()
 
+    // Scheduled Vercel Cron weekly Google Sheets sync (authorized via CRON_SECRET or x-vercel-cron)
+    if (method === 'GET' && pathname === '/api/cron/weekly-backup') {
+      const cronSecret = (process.env.CRON_SECRET || '').trim()
+      const authHdr = req.headers?.authorization || ''
+      const bearer = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : ''
+      const isVercelCron = String(req.headers?.['x-vercel-cron'] || '') === '1'
+      if (cronSecret ? bearer !== cronSecret : !isVercelCron) {
+        return sendJson(res, 401, { error: 'Unauthorized cron invocation.' })
+      }
+
+      const shop = await getSingleShop()
+      const { data: settingRow } = await db
+        .from('app_settings')
+        .select('value')
+        .eq('shop_id', shop.id)
+        .eq('key', 'weekly_backup')
+        .maybeSingle()
+      const weeklyCfg = settingRow?.value && typeof settingRow.value === 'object' ? settingRow.value : {}
+      const webhookUrl = String(weeklyCfg.apps_script_webhook_url || DEFAULT_WEEKLY_WEBHOOK_URL).trim()
+
+      if (weeklyCfg.auto_sync_google_sheet === false) {
+        return sendJson(res, 200, { ok: true, skipped: true, reason: 'Automatic weekly sync disabled in Settings' })
+      }
+      if (!webhookUrl) {
+        return sendJson(res, 200, { ok: true, skipped: true, reason: 'No Google Apps Script Webhook URL configured' })
+      }
+
+      const autoSyncWeekKey = getSundayAutoSyncKeyIST()
+      if (weeklyCfg.last_auto_sync_week_key === autoSyncWeekKey) {
+        return sendJson(res, 200, { ok: true, skipped: true, reason: 'Weekly backup already synced for this Sunday night', autoSyncWeekKey })
+      }
+
+      const payload = await buildWeeklyBackupPayload(db, shop, shop.id, {
+        datasets: weeklyCfg.datasets,
+        categoryIds: weeklyCfg.category_ids,
+        sheetLayout: weeklyCfg.sheet_layout || 'single_partitioned',
+      })
+      await pushWeeklyToGoogleSheet(webhookUrl, {
+        shopName: shop.name,
+        ...payload,
+      })
+      await markWeekendBackupInSettings(db, shop.id, { autoSyncWeekKey })
+      return sendJson(res, 200, {
+        ok: true,
+        pushed: true,
+        autoSyncWeekKey,
+        periodStart: payload.periodStart,
+        periodEnd: payload.periodEnd,
+      })
+    }
+
     // Require verified Supabase Auth JWT on all data API routes
     const authHeader = req.headers?.authorization || ''
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
@@ -191,11 +706,20 @@ export async function handleApiRequest(req, res) {
     if (pathname === '/api/shop') {
       if (method === 'GET') {
         const shop = await getSingleShop()
-        const { data: settings } = await db
-          .from('app_settings')
-          .select('*')
-          .eq('shop_id', shop.id)
-        return sendJson(res, 200, { shop, settings: settings || [] })
+        const [settingsRes, notifRes] = await Promise.all([
+          db.from('app_settings').select('*').eq('shop_id', shop.id),
+          db
+            .from('notifications')
+            .select('*')
+            .eq('shop_id', shop.id)
+            .order('created_at', { ascending: false })
+            .limit(40),
+        ])
+        return sendJson(res, 200, {
+          shop,
+          settings: settingsRes.data || [],
+          notifications: notifRes.data || [],
+        })
       }
       if (method === 'PATCH') {
         const body = await readJsonBody(req)
@@ -1538,7 +2062,7 @@ export async function handleApiRequest(req, res) {
               notes: `Service ${jobNumber}: ${data.service_name} (${data.mobile_model})`,
             },
             actorName
-          ).catch(() => {})
+          ).catch(() => { })
         }
         return sendJson(res, 201, { job: data })
       }
@@ -1615,7 +2139,7 @@ export async function handleApiRequest(req, res) {
               notes: `Service ${data.job_number}: ${data.service_name} (${data.mobile_model})`,
             },
             actorName
-          ).catch(() => {})
+          ).catch(() => { })
         }
 
         if ((data.status === 'completed' || data.status === 'delivered') && !data.parts_deducted) {
@@ -1939,6 +2463,58 @@ export async function handleApiRequest(req, res) {
     // ------------------------------------------------------------------
     // Complete Structured Backup & Safe Restore (21 Tables)
     // ------------------------------------------------------------------
+    if (pathname === '/api/backup/weekly' && (method === 'GET' || method === 'POST')) {
+      const body = method === 'POST' ? await readJsonBody(req) : {}
+      const shop = await getSingleShop()
+      const rawDatasets = body.datasets ?? url.searchParams.get('datasets')
+      const datasetList = Array.isArray(rawDatasets)
+        ? rawDatasets
+        : typeof rawDatasets === 'string' && rawDatasets.trim()
+          ? rawDatasets.split(',').map((s) => s.trim()).filter(Boolean)
+          : undefined
+      const rawCatIds = body.categoryIds ?? url.searchParams.get('categoryIds')
+      const categoryIds = Array.isArray(rawCatIds)
+        ? rawCatIds.filter(Boolean)
+        : typeof rawCatIds === 'string' && rawCatIds.trim()
+          ? rawCatIds.split(',').map((s) => s.trim()).filter(Boolean)
+          : undefined
+
+      const payload = await buildWeeklyBackupPayload(db, shop, shopId, {
+        startDate: body.start || url.searchParams.get('start'),
+        endDate: body.end || url.searchParams.get('end'),
+        datasets: datasetList,
+        categoryIds,
+        sheetLayout: body.sheetLayout || url.searchParams.get('sheetLayout') || 'single_partitioned',
+      })
+
+      if (body.weekendKey || body.autoSyncWeekKey) {
+        await markWeekendBackupInSettings(db, shopId, {
+          weekendKey: body.weekendKey,
+          autoSyncWeekKey: body.autoSyncWeekKey,
+        })
+      }
+
+      const format = String(body.format || url.searchParams.get('format') || 'json').toLowerCase()
+      if (format === 'xlsx') {
+        const buf = sheetsToXlsxBuffer(payload.sheets)
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'Content-Disposition': `attachment; filename="galaxy-mobiles-weekly-backup-${payload.periodStart}-to-${payload.periodEnd}.xlsx"`,
+        })
+        return res.end(buf)
+      }
+
+      if (body.action === 'google_sheet_push' && body.webhookUrl) {
+        await pushWeeklyToGoogleSheet(body.webhookUrl, {
+          shopName: shop.name,
+          ...payload,
+        })
+        return sendJson(res, 200, { pushed: true, ...payload })
+      }
+
+      return sendJson(res, 200, payload)
+    }
+
     if (method === 'GET' && pathname === '/api/backup/export') {
       const shop = await getSingleShop()
       const [
@@ -2215,25 +2791,22 @@ export async function handleApiRequest(req, res) {
 
       if (method === 'GET') {
         const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
-        const { error: cleanupErr } = await db
-          .from('shop_orders')
-          .delete()
-          .eq('shop_id', shopId)
-          .eq('status', 'ordered')
-          .lt('ordered_at', sevenDaysAgo)
-        if (cleanupErr) {
-          if (missingOrdersTable(cleanupErr)) {
-            return sendJson(res, 200, { orders: [], history: [], migrationRequired: true })
-          }
-          throw cleanupErr
-        }
-
-        const { data, error } = await db
-          .from('shop_orders')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('created_at', { ascending: false })
-          .limit(200)
+        const [selectRes] = await Promise.allSettled([
+          db
+            .from('shop_orders')
+            .select('*')
+            .eq('shop_id', shopId)
+            .order('created_at', { ascending: false })
+            .limit(200),
+          db
+            .from('shop_orders')
+            .delete()
+            .eq('shop_id', shopId)
+            .eq('status', 'ordered')
+            .lt('ordered_at', sevenDaysAgo),
+        ])
+        if (selectRes.status === 'rejected') throw selectRes.reason
+        const { data, error } = selectRes.value
         if (error) {
           if (missingOrdersTable(error)) {
             return sendJson(res, 200, { orders: [], history: [], migrationRequired: true })

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
+  DatabaseBackup,
   Download,
   Edit3,
+  FileSpreadsheet,
   FolderKanban,
   KeyRound,
   LayoutGrid,
@@ -19,12 +22,19 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
 import { clearSavedCart } from '../lib/offlineQueue'
 import { useAuth } from '../context/AuthContext'
 import { useConfirm } from '../context/ConfirmContext'
+import { formatISTDateTime } from '../lib/format'
 import {
   DEFAULT_DASHBOARD_WIDGETS,
   DEFAULT_FEATURE_SETTINGS,
   DEFAULT_PRODUCT_FIELDS,
+  DEFAULT_WEEKLY_BACKUP,
   useShop,
 } from '../context/ShopContext'
+import {
+  runWeeklyBackupDownload,
+  runWeeklyBackupToGoogleSheets,
+  WEEKLY_BACKUP_DATASETS,
+} from '../lib/weeklyBackup'
 import { useTheme, type ThemeMode } from '../context/ThemeContext'
 import { useToast } from '../context/ToastContext'
 import { usePwaInstallPrompt } from '../lib/hooks'
@@ -34,6 +44,8 @@ import type {
   FeatureSettings,
   ProductCategory,
   ProductFieldSettings,
+  WeeklyBackupDatasetKey,
+  WeeklyBackupSettings,
 } from '../types/database'
 import {
   PageHeader,
@@ -102,6 +114,7 @@ export function SettingsPage() {
     features,
     dashboardWidgets,
     productFields,
+    weeklyBackup,
     refreshShop,
     getSettingValue,
     triggerSyncRefresh,
@@ -139,6 +152,12 @@ export function SettingsPage() {
     ...DEFAULT_PRODUCT_FIELDS,
     ...productFields,
   })
+  const [localWeeklyBackup, setLocalWeeklyBackup] = useState<WeeklyBackupSettings>({
+    ...DEFAULT_WEEKLY_BACKUP,
+    ...weeklyBackup,
+  })
+  const [savingWeekly, setSavingWeekly] = useState(false)
+  const [runningWeeklyAction, setRunningWeeklyAction] = useState<'xlsx' | 'sheets' | null>(null)
   const [savingShop, setSavingShop] = useState(false)
 
   // Dynamic Categories CRUD
@@ -267,6 +286,10 @@ export function SettingsPage() {
     setLocalProductFields({ ...DEFAULT_PRODUCT_FIELDS, ...productFields })
   }, [productFields])
 
+  useEffect(() => {
+    setLocalWeeklyBackup({ ...DEFAULT_WEEKLY_BACKUP, ...weeklyBackup })
+  }, [weeklyBackup])
+
   const handleSaveShop = async (e?: React.FormEvent) => {
     e?.preventDefault()
     if (savingShop) return
@@ -297,6 +320,7 @@ export function SettingsPage() {
           features: localFeatures,
           dashboard_widgets: localWidgets,
           product_fields: localProductFields,
+          weekly_backup: localWeeklyBackup,
         },
       })
       if (!localFeatures.dark_mode && theme === 'dark') {
@@ -506,6 +530,56 @@ export function SettingsPage() {
       showToast(err instanceof Error ? err.message : 'Failed to update setting', 'error')
     } finally {
       setTogglingCreatorTag(false)
+    }
+  }
+
+  const toggleWeeklyDataset = (key: WeeklyBackupDatasetKey) => {
+    setLocalWeeklyBackup((prev) => {
+      const exists = prev.datasets.includes(key)
+      const next = exists ? prev.datasets.filter((k) => k !== key) : [...prev.datasets, key]
+      return { ...prev, datasets: next }
+    })
+  }
+
+  const toggleWeeklyCategory = (catId: string) => {
+    setLocalWeeklyBackup((prev) => {
+      const exists = prev.category_ids.includes(catId)
+      const next = exists ? prev.category_ids.filter((id) => id !== catId) : [...prev.category_ids, catId]
+      return { ...prev, category_ids: next }
+    })
+  }
+
+  const handleSaveWeeklyBackupSettings = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (savingWeekly) return
+    if (localWeeklyBackup.datasets.length === 0) {
+      showToast('Select at least one weekly backup dataset.', 'error')
+      return
+    }
+    const ok = await confirm({
+      title: 'Save Weekly Backup Settings?',
+      message: 'Save your selected weekly backup items, categories, reminder schedule, and Google Sheets links?',
+      confirmLabel: 'Save Weekly Settings',
+      tone: 'primary',
+    })
+    if (!ok) return
+    setSavingWeekly(true)
+    try {
+      await apiPatch('/api/shop', {
+        settingsUpdates: {
+          weekly_backup: {
+            ...localWeeklyBackup,
+            google_sheet_url: localWeeklyBackup.google_sheet_url.trim(),
+            apps_script_webhook_url: localWeeklyBackup.apps_script_webhook_url.trim(),
+          },
+        },
+      })
+      await refreshShop()
+      showToast('Weekly backup & Google Sheets settings saved!', 'success')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save weekly backup settings', 'error')
+    } finally {
+      setSavingWeekly(false)
     }
   }
 
@@ -979,6 +1053,193 @@ export function SettingsPage() {
             )
           })}
         </div>
+      </PixelCard>
+
+      {/* Weekly Backup & Google Sheets Configuration */}
+      <PixelCard className="p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-[#0b57d0]" />
+            <div>
+              <h2 className="text-base font-extrabold">Weekly Backup &amp; Google Sheets Export</h2>
+              <p className="text-xs text-[var(--pixel-text-muted)]">
+                Automatically pushes your selected weekly backup to Google Sheets every Sunday night at 11:30 PM IST (and reminds on Sat 10 PM – Sun 11 AM until manually backed up).
+              </p>
+              {weeklyBackup.last_backup_at && (
+                <p className="mt-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Last Weekly Sync / Backup: {formatISTDateTime(weeklyBackup.last_backup_at)}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 rounded-full border border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] px-3 py-1.5 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={localWeeklyBackup.auto_sync_google_sheet !== false}
+                onChange={(e) =>
+                  setLocalWeeklyBackup((prev) => ({ ...prev, auto_sync_google_sheet: e.target.checked }))
+                }
+                className="h-4 w-4 accent-[#0b57d0]"
+              />
+              Auto-Sync Sun 11:30 PM: {localWeeklyBackup.auto_sync_google_sheet !== false ? 'ON' : 'OFF'}
+            </label>
+            <label className="inline-flex items-center gap-2 rounded-full border border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] px-3 py-1.5 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(localWeeklyBackup.reminder_enabled)}
+                onChange={(e) =>
+                  setLocalWeeklyBackup((prev) => ({ ...prev, reminder_enabled: e.target.checked }))
+                }
+                className="h-4 w-4 accent-[#0b57d0]"
+              />
+              Weekend Reminder: {localWeeklyBackup.reminder_enabled ? 'ON' : 'OFF'}
+            </label>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveWeeklyBackupSettings} className="space-y-4">
+          <div className="space-y-2">
+            <p className="text-xs font-bold uppercase text-[var(--pixel-text-muted)]">
+              1. Select Weekly Backup Datasets
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {WEEKLY_BACKUP_DATASETS.map((item) => {
+                const selected = localWeeklyBackup.datasets.includes(item.key)
+                return (
+                  <label
+                    key={item.key}
+                    className={`flex items-start justify-between gap-2 rounded-xl border p-3 text-xs cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-[#0b57d0]/40 bg-[#d3e3fd]/25 dark:bg-[#004a77]/25'
+                        : 'border-[var(--pixel-border)] opacity-75'
+                    }`}
+                  >
+                    <div>
+                      <p className="font-bold">{item.label}</p>
+                      <p className="mt-0.5 text-[11px] text-[var(--pixel-text-muted)]">{item.desc}</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => toggleWeeklyDataset(item.key)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#0b57d0]"
+                    />
+                  </label>
+                )
+              })}
+            </div>
+          </div>
+
+          {categories.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase text-[var(--pixel-text-muted)]">
+                2. Filter Products by Category (Optional — leave unchecked for All Categories)
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {categories.map((cat) => {
+                  const checked = localWeeklyBackup.category_ids.includes(cat.id)
+                  return (
+                    <label
+                      key={cat.id}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                        checked
+                          ? 'border-[#0b57d0] bg-[#d3e3fd]/50 text-[#041e49] dark:bg-[#004a77] dark:text-[#c2e7ff]'
+                          : 'border-[var(--pixel-border)]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleWeeklyCategory(cat.id)}
+                        className="h-3.5 w-3.5 accent-[#0b57d0]"
+                      />
+                      {cat.name}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+            <div className="w-full sm:w-72">
+              <PixelSelect
+                label="Backup Sheet Layout"
+                value={localWeeklyBackup.sheet_layout || 'single_partitioned'}
+                onChange={(e) =>
+                  setLocalWeeklyBackup((prev) => ({
+                    ...prev,
+                    sheet_layout: e.target.value as 'single_partitioned' | 'multiple_tabs',
+                  }))
+                }
+              >
+                <option value="single_partitioned">One Sheet (All Sections Partitioned)</option>
+                <option value="multiple_tabs">Separate Tab per Dataset</option>
+              </PixelSelect>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Google Sheet Connected
+              </span>
+              <PixelButton
+                type="button"
+                size="sm"
+                variant="secondary"
+                loading={runningWeeklyAction === 'xlsx'}
+                disabled={runningWeeklyAction !== null}
+                onClick={async () => {
+                  setRunningWeeklyAction('xlsx')
+                  try {
+                    const res = await runWeeklyBackupDownload(localWeeklyBackup)
+                    await refreshShop()
+                    showToast(`Weekly backup downloaded (${res.filename})!`, 'success')
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'Download failed', 'error')
+                  } finally {
+                    setRunningWeeklyAction(null)
+                  }
+                }}
+              >
+                <Download className="h-4 w-4" />
+                Download Weekly .xlsx
+              </PixelButton>
+              <PixelButton
+                type="button"
+                size="sm"
+                variant="tonal"
+                loading={runningWeeklyAction === 'sheets'}
+                disabled={runningWeeklyAction !== null}
+                onClick={async () => {
+                  setRunningWeeklyAction('sheets')
+                  try {
+                    const res = await runWeeklyBackupToGoogleSheets(localWeeklyBackup)
+                    await refreshShop()
+                    showToast(
+                      res.mode === 'webhook'
+                        ? `Sent ${res.periodStart} to ${res.periodEnd} backup to Google Sheets!`
+                        : `Downloaded .xlsx & copied weekly data for Google Sheets!`,
+                      'success'
+                    )
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'Google Sheets export failed', 'error')
+                  } finally {
+                    setRunningWeeklyAction(null)
+                  }
+                }}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Send to Google Sheets
+              </PixelButton>
+              <PixelButton type="submit" size="sm" loading={savingWeekly}>
+                <DatabaseBackup className="h-4 w-4" />
+                Save Weekly Settings
+              </PixelButton>
+            </div>
+          </div>
+        </form>
       </PixelCard>
 
       {/* Danger Zone: Clear Shop Data / Reset Database */}

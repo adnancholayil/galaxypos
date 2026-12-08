@@ -5,7 +5,9 @@ import {
   CheckCheck,
   ChevronDown,
   CloudUpload,
+  DatabaseBackup,
   Download,
+  FileSpreadsheet,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
@@ -40,6 +42,14 @@ import {
   searchNavOptions,
 } from '../lib/navigation'
 import { PageSkeleton, PixelButton, PixelModal } from './ui/PixelComponents'
+import {
+  getSundayAutoSyncKey,
+  isSundayNightAutoSyncDue,
+  runWeeklyBackupDownload,
+  runWeeklyBackupToGoogleSheets,
+  shouldShowWeekendBackupModal,
+  WEEKLY_BACKUP_DATASETS,
+} from '../lib/weeklyBackup'
 import type { Customer, Product, Sale, ServiceRecord } from '../types/database'
 
 interface GlobalSearchResults {
@@ -55,6 +65,9 @@ export function AppShell() {
     shop,
     health,
     accessError,
+    loading: shopLoading,
+    weeklyBackup,
+    refreshShop,
     isFeatureEnabled,
     isOnline,
     queuedBills,
@@ -70,8 +83,35 @@ export function AppShell() {
   const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstallPrompt()
   const { updateAvailable, applyUpdate } = useSwUpdate()
   const [iosInstallOpen, setIosInstallOpen] = useState(false)
+  const [weekendDismissed, setWeekendDismissed] = useState(false)
+  const [runningWeekendBackup, setRunningWeekendBackup] = useState<'xlsx' | 'sheets' | null>(null)
+  const [autoSyncingWeekend, setAutoSyncingWeekend] = useState(false)
+  const autoSyncAttemptedRef = useRef('')
   const navigate = useNavigate()
   const location = useLocation()
+
+  useEffect(() => {
+    if (shopLoading || accessError || !isOnline) return
+    if (!isSundayNightAutoSyncDue(weeklyBackup)) return
+    const weekKey = getSundayAutoSyncKey()
+    if (autoSyncAttemptedRef.current === weekKey) return
+    autoSyncAttemptedRef.current = weekKey
+    setAutoSyncingWeekend(true)
+    runWeeklyBackupToGoogleSheets(weeklyBackup, new Date(), { autoSyncWeekKey: weekKey })
+      .then(async (res) => {
+        await refreshShop()
+        showToast(
+          `Sunday night weekly backup automatically synced to Google Sheets (${res.periodStart} to ${res.periodEnd})!`,
+          'success'
+        )
+      })
+      .catch(() => {
+        // Ignore silent background sync failure
+      })
+      .finally(() => {
+        setAutoSyncingWeekend(false)
+      })
+  }, [shopLoading, accessError, isOnline, weeklyBackup, refreshShop, showToast])
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -952,6 +992,104 @@ export function AppShell() {
           <div className="flex justify-end pt-1">
             <PixelButton size="sm" onClick={() => setIosInstallOpen(false)}>
               Got it
+            </PixelButton>
+          </div>
+        </div>
+      </PixelModal>
+
+      {/* Weekend Weekly Backup Recommendation Modal (Saturday 10:00 PM – Sunday 11:00 AM IST) */}
+      <PixelModal
+        open={
+          !shopLoading &&
+          !accessError &&
+          isOnline &&
+          !weekendDismissed &&
+          !autoSyncingWeekend &&
+          shouldShowWeekendBackupModal(weeklyBackup)
+        }
+        onClose={() => setWeekendDismissed(true)}
+        title="Weekly Shop Backup Recommended"
+        subtitle="Saturday 10:00 PM – Sunday 11:00 AM backup reminder"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-xs sm:text-sm">
+          <div className="flex items-start gap-3 rounded-2xl bg-[#d3e3fd]/40 p-3.5 text-[#041e49] dark:bg-[#004a77]/40 dark:text-[#c2e7ff]">
+            <DatabaseBackup className="mt-0.5 h-5 w-5 shrink-0" />
+            <div className="space-y-1">
+              <p className="font-semibold">Back up this week&apos;s data before Monday!</p>
+              <p className="text-xs opacity-90">
+                Includes:{' '}
+                {weeklyBackup.datasets
+                  .map((k) => WEEKLY_BACKUP_DATASETS.find((d) => d.key === k)?.label || k)
+                  .join(', ') || 'Sales, Orders & Products'}
+                . Once taken, this reminder won&apos;t show again this weekend.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <PixelButton
+              className="w-full"
+              loading={runningWeekendBackup === 'xlsx'}
+              disabled={runningWeekendBackup !== null}
+              onClick={async () => {
+                setRunningWeekendBackup('xlsx')
+                try {
+                  const res = await runWeeklyBackupDownload(weeklyBackup)
+                  await refreshShop()
+                  showToast(`Downloaded ${res.filename}! Weekend reminder completed.`, 'success')
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Weekly backup failed', 'error')
+                } finally {
+                  setRunningWeekendBackup(null)
+                }
+              }}
+            >
+              <Download className="h-4 w-4" />
+              Download Weekly Workbook (.xlsx)
+            </PixelButton>
+
+            <PixelButton
+              variant="tonal"
+              className="w-full"
+              loading={runningWeekendBackup === 'sheets'}
+              disabled={runningWeekendBackup !== null}
+              onClick={async () => {
+                setRunningWeekendBackup('sheets')
+                try {
+                  const res = await runWeeklyBackupToGoogleSheets(weeklyBackup)
+                  await refreshShop()
+                  showToast(
+                    res.mode === 'webhook'
+                      ? `Pushed ${res.periodStart} to ${res.periodEnd} backup to Google Sheets!`
+                      : `Weekly .xlsx downloaded & copied for Google Sheets (${res.periodStart} to ${res.periodEnd}). Paste or File → Import in your Sheet!`,
+                    'success'
+                  )
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Google Sheets backup failed', 'error')
+                } finally {
+                  setRunningWeekendBackup(null)
+                }
+              }}
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Backup Selected Items to Google Sheets
+            </PixelButton>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-[var(--pixel-border)] pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setWeekendDismissed(true)
+                navigate('/settings')
+              }}
+              className="text-xs font-medium text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer"
+            >
+              Choose Backup Items in Settings
+            </button>
+            <PixelButton size="sm" variant="secondary" onClick={() => setWeekendDismissed(true)}>
+              Remind Later
             </PixelButton>
           </div>
         </div>

@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Clock, LayoutDashboard, Search, ShoppingCart, X } from 'lucide-react'
 import { useShop } from '../context/ShopContext'
 import { apiGetWithCache } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { formatINR } from '../lib/format'
 import { useDebouncedValue } from '../lib/hooks'
 import { getRecentOptions, POS_NAV_CATEGORIES } from '../lib/navigation'
@@ -22,7 +23,9 @@ export function MenuPage() {
   }
   const [productQuery, setProductQuery] = useState('')
   const debouncedProductQuery = useDebouncedValue(productQuery, 150)
-  const [products, setProducts] = useState<Product[]>([])
+  const [products, setProducts] = useState<Product[]>(
+    () => readCache<{ products?: Product[] }>('products')?.products || []
+  )
 
   useEffect(() => {
     if (!health.ok && isOnline) return

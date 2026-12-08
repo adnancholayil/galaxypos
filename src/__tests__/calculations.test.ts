@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { calculateCartTotals, calculateProfitMetrics } from '../lib/calculations'
 import { formatINR, istDateRangeToUTC, toCSV, toISTDateString } from '../lib/format'
+import {
+  getSundayAutoSyncKey,
+  getWeekendCycleKey,
+  isSundayNightAutoSyncDue,
+  isWeekendBackupWindow,
+  shouldShowWeekendBackupModal,
+} from '../lib/weeklyBackup'
+import { DEFAULT_WEEKLY_BACKUP } from '../context/ShopContext'
 
 describe('Financial & Formatting Helpers', () => {
   it('formats Indian Rupees accurately', () => {
@@ -61,5 +69,50 @@ describe('Profit Calculator & POS Cart Calculations', () => {
     expect(res.totalAmount).toBe(24162)
     expect(res.totalCost).toBe(17500)
     expect(res.estimatedProfit).toBe(2900)
+  })
+})
+
+describe('Weekend Backup Schedule (Sat 10 PM – Sun 11 AM IST)', () => {
+  it('detects Saturday 10:00 PM through Sunday 10:59 AM IST window and hides once completed', () => {
+    const satBefore10pm = new Date('2026-12-12T21:59:00+05:30')
+    const satAt10pm = new Date('2026-12-12T22:00:00+05:30')
+    const sunMorning = new Date('2026-12-13T10:59:00+05:30')
+    const sunAt11am = new Date('2026-12-13T11:00:00+05:30')
+    const tuesday = new Date('2026-12-08T16:15:00+05:30')
+
+    expect(isWeekendBackupWindow(satBefore10pm)).toBe(false)
+    expect(isWeekendBackupWindow(satAt10pm)).toBe(true)
+    expect(isWeekendBackupWindow(sunMorning)).toBe(true)
+    expect(isWeekendBackupWindow(sunAt11am)).toBe(false)
+    expect(isWeekendBackupWindow(tuesday)).toBe(false)
+
+    // Both Saturday night and Sunday morning share the same weekend cycle key
+    expect(getWeekendCycleKey(satAt10pm)).toBe('2026-12-12')
+    expect(getWeekendCycleKey(sunMorning)).toBe('2026-12-12')
+
+    expect(shouldShowWeekendBackupModal(DEFAULT_WEEKLY_BACKUP, satAt10pm)).toBe(true)
+    expect(
+      shouldShowWeekendBackupModal(
+        { ...DEFAULT_WEEKLY_BACKUP, last_backup_weekend_key: '2026-12-12' },
+        sunMorning
+      )
+    ).toBe(false)
+
+    // Automatic Google Sheet weekly sync at Sunday 11:30 PM IST (23:30+)
+    const sunBefore1130pm = new Date('2026-12-13T23:29:00+05:30')
+    const sunAt1130pm = new Date('2026-12-13T23:30:00+05:30')
+    const monMorning = new Date('2026-12-14T09:00:00+05:30')
+
+    expect(isSundayNightAutoSyncDue(DEFAULT_WEEKLY_BACKUP, sunBefore1130pm)).toBe(false)
+    expect(isSundayNightAutoSyncDue(DEFAULT_WEEKLY_BACKUP, sunAt1130pm)).toBe(true)
+    expect(isSundayNightAutoSyncDue(DEFAULT_WEEKLY_BACKUP, monMorning)).toBe(true)
+    expect(getSundayAutoSyncKey(sunAt1130pm)).toBe('2026-12-13')
+    expect(getSundayAutoSyncKey(monMorning)).toBe('2026-12-13')
+    expect(
+      isSundayNightAutoSyncDue(
+        { ...DEFAULT_WEEKLY_BACKUP, last_auto_sync_week_key: '2026-12-13' },
+        sunAt1130pm
+      )
+    ).toBe(false)
   })
 })

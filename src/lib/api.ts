@@ -4,6 +4,7 @@ import { readCache, writeCache } from './offlineQueue'
 let unauthorizedHandler: (() => void) | null = null
 let forbiddenHandler: ((message: string) => void) | null = null
 const ACTIVE_USER_NAME_KEY = 'gm_active_user_name'
+const inflightGets = new Map<string, Promise<unknown>>()
 
 export function setUnauthorizedHandler(handler: () => void) {
   unauthorizedHandler = handler
@@ -109,7 +110,15 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   return parsed as T
 }
 
-export const apiGet = <T>(path: string) => apiRequest<T>(path, { method: 'GET' })
+export const apiGet = <T>(path: string): Promise<T> => {
+  const existing = inflightGets.get(path)
+  if (existing) return existing as Promise<T>
+  const promise = apiRequest<T>(path, { method: 'GET' }).finally(() => {
+    inflightGets.delete(path)
+  })
+  inflightGets.set(path, promise)
+  return promise
+}
 export const apiPost = <T>(path: string, body?: unknown) =>
   apiRequest<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined })
 export const apiPatch = <T>(path: string, body?: unknown) =>

@@ -1,10 +1,15 @@
 import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { DatabaseBackup, Download, FileJson, FileSpreadsheet, Upload } from 'lucide-react'
+import { CalendarClock, DatabaseBackup, Download, FileJson, FileSpreadsheet, Upload } from 'lucide-react'
 import { apiDownload, apiGet, apiPost } from '../lib/api'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { downloadTextFile, toISTDateString } from '../lib/format'
+import {
+  runWeeklyBackupDownload,
+  runWeeklyBackupToGoogleSheets,
+  WEEKLY_BACKUP_DATASETS,
+} from '../lib/weeklyBackup'
 import { PageHeader, PixelButton, PixelCard, PixelModal } from '../components/ui/PixelComponents'
 
 interface ValidatedBackup {
@@ -35,12 +40,13 @@ interface DryRunSummary {
 }
 
 export function BackupRestorePage() {
-  const { isFeatureEnabled, triggerSyncRefresh } = useShop()
+  const { isFeatureEnabled, weeklyBackup, refreshShop, triggerSyncRefresh } = useShop()
   const { showToast } = useToast()
   const navigate = useNavigate()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [exporting, setExporting] = useState(false)
+  const [weeklyRunning, setWeeklyRunning] = useState<'xlsx' | 'sheets' | null>(null)
   const [pendingBackup, setPendingBackup] = useState<ValidatedBackup | null>(null)
   const [dryRun, setDryRun] = useState<DryRunSummary | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -178,6 +184,72 @@ export function BackupRestorePage() {
                 Open Full 15-Dataset XLSX/CSV Import &amp; Export Center
               </PixelButton>
             )}
+          </div>
+        </PixelCard>
+
+        <PixelCard className="space-y-4 p-6 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <CalendarClock className="h-5 w-5 text-[#0b57d0]" />
+              <div>
+                <h2 className="text-base font-extrabold">Weekly Selected Backup &amp; Google Sheets</h2>
+                <p className="text-xs text-[var(--pixel-text-muted)]">
+                  Includes:{' '}
+                  {weeklyBackup.datasets
+                    .map((k) => WEEKLY_BACKUP_DATASETS.find((d) => d.key === k)?.label || k)
+                    .join(', ')}
+                </p>
+              </div>
+            </div>
+            <PixelButton size="sm" variant="secondary" onClick={() => navigate('/settings')}>
+              Configure Datasets in Settings
+            </PixelButton>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <PixelButton
+              loading={weeklyRunning === 'xlsx'}
+              disabled={weeklyRunning !== null}
+              onClick={async () => {
+                setWeeklyRunning('xlsx')
+                try {
+                  const res = await runWeeklyBackupDownload(weeklyBackup)
+                  await refreshShop()
+                  showToast(`Downloaded ${res.filename}!`, 'success')
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Weekly backup failed', 'error')
+                } finally {
+                  setWeeklyRunning(null)
+                }
+              }}
+            >
+              <Download className="h-4 w-4" />
+              Download Weekly Workbook (.xlsx)
+            </PixelButton>
+            <PixelButton
+              variant="tonal"
+              loading={weeklyRunning === 'sheets'}
+              disabled={weeklyRunning !== null}
+              onClick={async () => {
+                setWeeklyRunning('sheets')
+                try {
+                  const res = await runWeeklyBackupToGoogleSheets(weeklyBackup)
+                  await refreshShop()
+                  showToast(
+                    res.mode === 'webhook'
+                      ? `Pushed weekly backup (${res.periodStart} to ${res.periodEnd}) to Google Sheets!`
+                      : `Weekly workbook downloaded & copied for Google Sheets!`,
+                    'success'
+                  )
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Google Sheets export failed', 'error')
+                } finally {
+                  setWeeklyRunning(null)
+                }
+              }}
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Send Weekly Backup to Google Sheets
+            </PixelButton>
           </div>
         </PixelCard>
       </div>

@@ -7,10 +7,18 @@ import { ConfirmProvider } from './context/ConfirmContext'
 import { ToastProvider } from './context/ToastContext'
 import { AppShell } from './components/AppShell'
 import { PageSkeleton, PixelButton, PixelCard } from './components/ui/PixelComponents'
-import { LoginPage } from './pages/LoginPage'
 import { MenuPage } from './pages/MenuPage'
-import { NewSalePage } from './pages/NewSalePage'
-import { ProductSearchPage } from './pages/ProductSearchPage'
+
+// Lazy-load secondary pages & auth screen for ultra-fast startup and code splitting
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+)
+const NewSalePage = lazy(() =>
+  import('./pages/NewSalePage').then((m) => ({ default: m.NewSalePage }))
+)
+const ProductSearchPage = lazy(() =>
+  import('./pages/ProductSearchPage').then((m) => ({ default: m.ProductSearchPage }))
+)
 
 // Lazy-load secondary pages for ultra-fast startup and code splitting
 const DashboardPage = lazy(() =>
@@ -117,7 +125,11 @@ function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   }
 
   if (!session) {
-    return <LoginPage />
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <LoginPage />
+      </Suspense>
+    )
   }
 
   return <>{children}</>

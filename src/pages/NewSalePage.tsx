@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   CheckCircle2,
@@ -32,7 +32,9 @@ import type {
   ProductImei,
   ProductVariant,
 } from '../types/database'
-import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
+const BarcodeScannerModal = lazy(() =>
+  import('../components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal }))
+)
 import {
   PageHeader,
   PixelBadge,
@@ -961,12 +963,16 @@ export function NewSalePage() {
         </div>
       )}
 
-      <BarcodeScannerModal
-        open={scannerOpen}
-        onClose={handleCloseScanner}
-        onDetected={handleBarcodeDetected}
-        title="Scan Barcode or IMEI for Bill"
-      />
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            open={scannerOpen}
+            onClose={handleCloseScanner}
+            onDetected={handleBarcodeDetected}
+            title="Scan Barcode or IMEI for Bill"
+          />
+        </Suspense>
+      )}
 
       <PixelModal
         open={Boolean(variantPickProduct)}

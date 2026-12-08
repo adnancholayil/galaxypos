@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'galaxy-pos-shell-v3'
-const ASSET_CACHE = 'galaxy-pos-assets-v3'
+const SHELL_CACHE = 'galaxy-pos-shell-v4'
+const ASSET_CACHE = 'galaxy-pos-assets-v4'
 
 const PRECACHE_URLS = [
   '/',
