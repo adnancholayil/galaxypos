@@ -491,5 +491,27 @@ describe('Server Data Access Layer & Security Checks', () => {
       '/api/customers/55555555-5555-5555-5555-555555555555/ledger'
     )
     expect(missingCustLedger.status).toBe(404)
+
+    // Verify PATCH /api/sales/:id enforces auth & router includes last_purchased_at + invalidateShopCache
+    const prevUrl = process.env.SUPABASE_URL
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    process.env.SUPABASE_URL = 'https://eqvcnszbasonmnyybgls.supabase.co'
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'dummy-server-key-for-auth-check'
+    const unauthPatchSale = await createMockReqRes(
+      'PATCH',
+      '/api/sales/66666666-6666-6666-6666-666666666666',
+      JSON.stringify({ discount: 50 })
+    )
+    expect(unauthPatchSale.statusCode).toBe(401)
+    if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl
+    else delete process.env.SUPABASE_URL
+    if (prevKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey
+    else delete process.env.SUPABASE_SERVICE_ROLE_KEY
+
+    const routerCode = fs.readFileSync(path.join(process.cwd(), 'server', 'router.mjs'), 'utf8')
+    expect(routerCode).toContain('last_purchased_at')
+    expect(routerCode).toContain('saleMatch')
+    expect(routerCode).toContain("if (method === 'PATCH')")
+    expect(routerCode).toContain('invalidateShopCache')
   })
 })

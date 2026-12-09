@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Edit3, Plus, Printer, Trash2, Wrench } from 'lucide-react'
-import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { apiDelete, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -34,19 +35,25 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
   const [rateSearch, setRateSearch] = useState('')
   const [rateCategoryFilter, setRateCategoryFilter] = useState('all')
   const [page, setPage] = useState(1)
-  const pageSize = 25
-  const [catalog, setCatalog] = useState<ServiceCatalogItem[]>([])
-  const [records, setRecords] = useState<ServiceRecord[]>([])
-  const [products, setProducts] = useState<Product[]>([])
+  const [ratePage, setRatePage] = useState(1)
+  const pageSize = 8
   const [startDate, setStartDate] = useState(() => {
     const d = new Date()
     d.setDate(d.getDate() - 30)
     return toISTDateString(d)
   })
   const [endDate, setEndDate] = useState(() => toISTDateString())
+  const jobsCacheKey = `service_jobs_${startDate}_${endDate}`
+  const cachedCatalog = readCache<{ services: ServiceCatalogItem[] }>('service_catalog')
+  const cachedJobs = readCache<{ jobs: ServiceRecord[] }>(jobsCacheKey)
+  const [catalog, setCatalog] = useState<ServiceCatalogItem[]>(cachedCatalog?.services || [])
+  const [records, setRecords] = useState<ServiceRecord[]>(cachedJobs?.jobs || [])
+  const [products, setProducts] = useState<Product[]>(
+    () => readCache<{ products: Product[] }>('products')?.products || []
+  )
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!cachedJobs && !cachedCatalog)
 
   // New / Edit Repair Registration Modal
   const [recordModalOpen, setRecordModalOpen] = useState(false)
@@ -120,21 +127,22 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
     }
     try {
       const [catRes, recRes, prodRes] = await Promise.all([
-        apiGet<{ services: ServiceCatalogItem[] }>('/api/services/catalog'),
-        apiGet<{ jobs: ServiceRecord[] }>(
+        apiGetWithCache<{ services: ServiceCatalogItem[] }>('service_catalog', '/api/services/catalog'),
+        apiGetWithCache<{ jobs: ServiceRecord[] }>(
+          jobsCacheKey,
           `/api/services/jobs?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}`
         ),
-        apiGet<{ products: Product[] }>('/api/products'),
+        apiGetWithCache<{ products: Product[] }>('products', '/api/products'),
       ])
-      setCatalog(catRes.services || [])
-      setRecords(recRes.jobs || [])
-      setProducts(prodRes.products || [])
+      setCatalog(catRes.data.services || [])
+      setRecords(recRes.data.jobs || [])
+      setProducts(prodRes.data.products || [])
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to load service records', 'error')
     } finally {
       setLoading(false)
     }
-  }, [health.ok, startDate, endDate, showToast])
+  }, [health.ok, jobsCacheKey, startDate, endDate, showToast])
 
   useEffect(() => {
     loadData()
@@ -367,8 +375,17 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
       .some((v) => String(v).toLowerCase().includes(q))
   })
 
+  useEffect(() => {
+    setPage(1)
+  }, [search, statusFilter, startDate, endDate])
+
+  useEffect(() => {
+    setRatePage(1)
+  }, [rateSearch, rateCategoryFilter])
+
   const totalRecordPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize))
-  const paginatedRecords = filteredRecords.slice((page - 1) * pageSize, page * pageSize)
+  const safePage = Math.min(page, totalRecordPages)
+  const paginatedRecords = filteredRecords.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   const rateCategories = Array.from(new Set(catalog.map((c) => c.category).filter(Boolean))).sort()
   const filteredCatalog = catalog.filter((svc) => {
@@ -379,6 +396,9 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
       .filter(Boolean)
       .some((v) => String(v).toLowerCase().includes(q))
   })
+  const totalRatePages = Math.max(1, Math.ceil(filteredCatalog.length / pageSize))
+  const safeRatePage = Math.min(ratePage, totalRatePages)
+  const paginatedCatalog = filteredCatalog.slice((safeRatePage - 1) * pageSize, safeRatePage * pageSize)
 
   return (
     <div className="space-y-4">
@@ -625,7 +645,7 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
           </PixelCard>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredCatalog.map((svc) => (
+            {paginatedCatalog.map((svc) => (
               <PixelCard key={svc.id} className="flex flex-col justify-between p-4">
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -664,6 +684,7 @@ export function ServiceChargesPage({ defaultTab = 'records' }: { defaultTab?: 'r
             </PixelCard>
           ))}
           </div>
+          <PaginationBar page={safeRatePage} totalPages={totalRatePages} totalItems={filteredCatalog.length} pageSize={pageSize} onPageChange={setRatePage} />
         </div>
       )}
 

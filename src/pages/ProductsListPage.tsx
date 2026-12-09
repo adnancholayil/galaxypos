@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Archive, Edit3, Eye, FileSpreadsheet, Package, PackagePlus, Search, Trash2 } from 'lucide-react'
 import { apiDelete, apiGetWithCache, apiPatch } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -29,9 +30,11 @@ export function ProductsListPage() {
   const confirm = useConfirm()
   const navigate = useNavigate()
 
-  const [products, setProducts] = useState<Product[]>([])
-  const [categories, setCategories] = useState<ProductCategory[]>([])
   const [includeArchived, setIncludeArchived] = useState(false)
+  const cachedProducts = readCache<{ products: Product[] }>('products')
+  const cachedCategories = readCache<{ categories: ProductCategory[] }>('categories')
+  const [products, setProducts] = useState<Product[]>(cachedProducts?.products || [])
+  const [categories, setCategories] = useState<ProductCategory[]>(cachedCategories?.categories || [])
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 160)
   const [typeFilter, setTypeFilter] = useState('all')
@@ -39,8 +42,8 @@ export function ProductsListPage() {
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [sortBy, setSortBy] = useState<SortKey>('name_asc')
   const [page, setPage] = useState(1)
-  const pageSize = 25
-  const [loading, setLoading] = useState(true)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedProducts)
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
   const [deleting, setDeleting] = useState(false)
 

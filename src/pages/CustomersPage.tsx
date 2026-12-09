@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Edit3, Plus, Search, Trash2, Users } from 'lucide-react'
-import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { apiDelete, apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -11,6 +12,7 @@ import type { Customer, PaymentMethod, PaymentRecord, Sale, SaleItem, ServiceRec
 import {
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelButton,
   PixelCard,
   PixelInput,
@@ -25,11 +27,14 @@ export function CustomersPage() {
   const confirm = useConfirm()
   const navigate = useNavigate()
 
-  const [customers, setCustomers] = useState<Customer[]>([])
-  const [sales, setSales] = useState<Sale[]>([])
+  const cachedCustomers = readCache<{ customers: Customer[]; sales: Sale[] }>('customers')
+  const [customers, setCustomers] = useState<Customer[]>(cachedCustomers?.customers || [])
+  const [sales, setSales] = useState<Sale[]>(cachedCustomers?.sales || [])
   const [search, setSearch] = useState('')
   const [sortBy, setSortBy] = useState<'name' | 'spent'>('name')
-  const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState(1)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedCustomers)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Customer | null>(null)
@@ -123,7 +128,7 @@ export function CustomersPage() {
       return
     }
     try {
-      const res = await apiGet<{ customers: Customer[]; sales: Sale[] }>('/api/customers')
+      const { data: res } = await apiGetWithCache<{ customers: Customer[]; sales: Sale[] }>('customers', '/api/customers')
       setCustomers(res.customers || [])
       setSales(res.sales || [])
     } catch (err) {
@@ -166,6 +171,14 @@ export function CustomersPage() {
       return a.name.localeCompare(b.name)
     })
   }, [customers, search, sortBy, customerTotals])
+
+  useEffect(() => {
+    setPage(1)
+  }, [search, sortBy])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const paginatedCustomers = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   const openModal = (c?: Customer) => {
     if (c) {
@@ -276,8 +289,9 @@ export function CustomersPage() {
           description="Customers are added automatically during POS billing or manually here."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((c) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {paginatedCustomers.map((c) => {
             const stats = customerTotals[c.id] || { count: 0, total: 0, due: 0, list: [] }
             return (
               <PixelCard
@@ -320,6 +334,8 @@ export function CustomersPage() {
               </PixelCard>
             )
           })}
+          </div>
+          <PaginationBar page={safePage} totalPages={totalPages} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
         </div>
       )}
 

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { Plus, RotateCcw } from 'lucide-react'
-import { apiGet, apiPost } from '../lib/api'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Plus, RotateCcw, Search } from 'lucide-react'
+import { apiGet, apiGetWithCache, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -11,6 +12,7 @@ import {
   CreatorTag,
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -26,10 +28,14 @@ export function SalesReturnsPage() {
   const { showToast } = useToast()
   const confirm = useConfirm()
 
-  const [returns, setReturns] = useState<SalesReturn[]>([])
+  const cachedReturns = readCache<{ returns: SalesReturn[] }>('sales_returns')
+  const [returns, setReturns] = useState<SalesReturn[]>(cachedReturns?.returns || [])
   const [sales, setSales] = useState<Sale[]>([])
   const [products, setProducts] = useState<Product[]>([])
-  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedReturns)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [selectedSaleId, setSelectedSaleId] = useState('')
@@ -58,13 +64,13 @@ export function SalesReturnsPage() {
     }
     try {
       const [rRes, sRes, pRes] = await Promise.all([
-        apiGet<{ returns: SalesReturn[] }>('/api/returns'),
-        apiGet<{ sales: Sale[] }>('/api/sales'),
-        apiGet<{ products: Product[] }>('/api/products'),
+        apiGetWithCache<{ returns: SalesReturn[] }>('sales_returns', '/api/returns'),
+        apiGetWithCache<{ sales: Sale[] }>('sales_completed', '/api/sales'),
+        apiGetWithCache<{ products: Product[] }>('products', '/api/products'),
       ])
-      setReturns(rRes.returns || [])
-      setSales((sRes.sales || []).filter((s) => s.status === 'completed'))
-      setProducts(pRes.products || [])
+      setReturns(rRes.data.returns || [])
+      setSales((sRes.data.sales || []).filter((s) => s.status === 'completed'))
+      setProducts(pRes.data.products || [])
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to load sales returns', 'error')
     } finally {
@@ -144,6 +150,26 @@ export function SalesReturnsPage() {
     }
   }
 
+  useEffect(() => {
+    setPage(1)
+  }, [search])
+
+  const filteredReturns = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return returns
+    return returns.filter(
+      (r) =>
+        r.return_number.toLowerCase().includes(q) ||
+        (r.invoice_number || '').toLowerCase().includes(q) ||
+        (r.customer_name || '').toLowerCase().includes(q) ||
+        (r.reason || '').toLowerCase().includes(q)
+    )
+  }, [returns, search])
+
+  const totalPages = Math.max(1, Math.ceil(filteredReturns.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const paginatedReturns = filteredReturns.slice((safePage - 1) * pageSize, safePage * pageSize)
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -158,12 +184,21 @@ export function SalesReturnsPage() {
         }
       />
 
-      {!loading && returns.length === 0 ? (
+      <PixelCard className="p-4">
+        <PixelInput
+          placeholder="Search returns by return #, invoice #, customer, or reason..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          leftIcon={<Search className="h-4 w-4" />}
+        />
+      </PixelCard>
+
+      {!loading && filteredReturns.length === 0 ? (
         <EmptyState
           icon={<RotateCcw className="h-7 w-7" />}
-          title="No sales returns yet"
-          description="Process returned items from completed invoices with full refund & stock tracking."
-          action={<PixelButton onClick={() => setModalOpen(true)}>Process First Return</PixelButton>}
+          title={search ? 'No matching sales returns' : 'No sales returns yet'}
+          description={search ? 'Try clearing your search filter.' : 'Process returned items from completed invoices with full refund & stock tracking.'}
+          action={!search ? <PixelButton onClick={() => setModalOpen(true)}>Process First Return</PixelButton> : undefined}
         />
       ) : (
         <PixelCard className="overflow-hidden">
@@ -180,7 +215,7 @@ export function SalesReturnsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {returns.map((r) => (
+                {paginatedReturns.map((r) => (
                   <tr key={r.id}>
                     <td className="px-4 py-3.5 font-bold text-[#1a73e8]">
                       <div>{r.return_number}</div>
@@ -207,6 +242,9 @@ export function SalesReturnsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="border-t border-slate-100 px-4 py-3 dark:border-slate-800">
+            <PaginationBar page={safePage} totalPages={totalPages} totalItems={filteredReturns.length} pageSize={pageSize} onPageChange={setPage} />
           </div>
         </PixelCard>
       )}

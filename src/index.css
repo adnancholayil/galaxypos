@@ -132,5 +132,15 @@
     color: #000000 !important;
     padding: 0 !important;
     margin: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .pixel-card,
+  .thermal-receipt,
+  .thermal-receipt * {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    border-color: #334155 !important;
+    box-shadow: none !important;
   }
 }

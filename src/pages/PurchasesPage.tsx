@@ -1,12 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, Eye, Plus, Save, Search, ShoppingBag, Trash2 } from 'lucide-react'
-import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { apiDelete, apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime, generateIdempotencyKey, roundMoney } from '../lib/format'
-import type { Product, Purchase, PurchaseItem, PurchasePaymentMethod, Supplier } from '../types/database'
+import type {
+  Product,
+  ProductCategory,
+  ProductType,
+  Purchase,
+  PurchaseItem,
+  PurchasePaymentMethod,
+  Supplier,
+} from '../types/database'
 import {
   CreatorTag,
   EmptyState,
@@ -35,17 +44,38 @@ export function PurchasesPage() {
   const { showToast } = useToast()
   const confirm = useConfirm()
 
-  const [purchases, setPurchases] = useState<Purchase[]>([])
-  const [suppliers, setSuppliers] = useState<Supplier[]>([])
-  const [products, setProducts] = useState<Product[]>([])
+  const cachedPur = readCache<{ purchases?: Purchase[] }>('purchases')?.purchases
+  const [purchases, setPurchases] = useState<Purchase[]>(() => cachedPur || [])
+  const [suppliers, setSuppliers] = useState<Supplier[]>(
+    () => readCache<{ suppliers?: Supplier[] }>('suppliers')?.suppliers || []
+  )
+  const [products, setProducts] = useState<Product[]>(
+    () => readCache<{ products?: Product[] }>('products')?.products || []
+  )
+  const [categories, setCategories] = useState<ProductCategory[]>(
+    () => readCache<{ categories?: ProductCategory[] }>('categories')?.categories || []
+  )
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => !cachedPur)
 
   const [formOpen, setFormOpen] = useState(false)
   const [supplierModalOpen, setSupplierModalOpen] = useState(false)
   const [newSupplierName, setNewSupplierName] = useState('')
   const [newSupplierPhone, setNewSupplierPhone] = useState('')
+
+  // Quick-create product modal directly from Purchase line item
+  const [quickProdLineIdx, setQuickProdLineIdx] = useState<number | null>(null)
+  const [qpName, setQpName] = useState('')
+  const [qpBrand, setQpBrand] = useState('')
+  const [qpModel, setQpModel] = useState('')
+  const [qpType, setQpType] = useState<ProductType>('smartphone')
+  const [qpCatId, setQpCatId] = useState('')
+  const [qpSku, setQpSku] = useState('')
+  const [qpBarcode, setQpBarcode] = useState('')
+  const [qpBuyPrice, setQpBuyPrice] = useState('')
+  const [qpSellPrice, setQpSellPrice] = useState('')
+  const [savingQp, setSavingQp] = useState(false)
 
   const [supplierId, setSupplierId] = useState('')
   const [invoiceNumber, setInvoiceNumber] = useState('')
@@ -65,7 +95,7 @@ export function PurchasesPage() {
   const [editPurchase, setEditPurchase] = useState<Purchase | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
   const [page, setPage] = useState(1)
-  const pageSize = 20
+  const pageSize = 8
 
   const hasUnsavedPurchase =
     (formOpen &&
@@ -87,20 +117,80 @@ export function PurchasesPage() {
       return
     }
     try {
-      const [purRes, supRes, prodRes] = await Promise.all([
-        apiGet<{ purchases: Purchase[] }>('/api/purchases'),
-        apiGet<{ suppliers: Supplier[] }>('/api/suppliers'),
-        apiGet<{ products: Product[] }>('/api/products'),
+      const [purRes, supRes, prodRes, catRes] = await Promise.all([
+        apiGetWithCache<{ purchases: Purchase[] }>('purchases', '/api/purchases'),
+        apiGetWithCache<{ suppliers: Supplier[] }>('suppliers', '/api/suppliers'),
+        apiGetWithCache<{ products: Product[] }>('products', '/api/products'),
+        apiGetWithCache<{ categories: ProductCategory[] }>('categories', '/api/categories').catch(() => ({
+          data: { categories: [] },
+        })),
       ])
-      setPurchases(purRes.purchases || [])
-      setSuppliers(supRes.suppliers || [])
-      setProducts(prodRes.products || [])
+      setPurchases(purRes.data.purchases || [])
+      setSuppliers(supRes.data.suppliers || [])
+      setProducts(prodRes.data.products || [])
+      setCategories(catRes.data.categories || [])
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to load purchases', 'error')
     } finally {
       setLoading(false)
     }
   }, [health.ok, showToast])
+
+  const openQuickProductModal = (lineIdx: number) => {
+    setQuickProdLineIdx(lineIdx)
+    setQpName('')
+    setQpBrand('')
+    setQpModel('')
+    setQpType('smartphone')
+    setQpCatId(categories[0]?.id || '')
+    const rand = Math.floor(10000 + Math.random() * 90000)
+    setQpSku(`GM-${rand}`)
+    setQpBarcode('')
+    setQpBuyPrice('')
+    setQpSellPrice('')
+  }
+
+  const handleQuickAddProduct = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!qpName.trim() || !qpSku.trim() || savingQp) return
+    setSavingQp(true)
+    try {
+      const { product } = await apiPost<{ product: Product }>('/api/products', {
+        name: qpName.trim(),
+        brand: qpBrand.trim(),
+        model: qpModel.trim(),
+        product_type: qpType,
+        category_id: qpCatId || null,
+        sku: qpSku.trim(),
+        barcode: qpBarcode.trim() || null,
+        purchase_price: Math.max(Number(qpBuyPrice || 0), 0),
+        selling_price: Math.max(Number(qpSellPrice || 0), 0),
+        quantity: 0,
+      })
+      setProducts((prev) => [...prev, product].sort((a, b) => a.name.localeCompare(b.name)))
+      if (quickProdLineIdx !== null) {
+        setLines((prev) =>
+          prev.map((row, rIdx) =>
+            rIdx === quickProdLineIdx
+              ? {
+                  ...row,
+                  productId: product.id,
+                  variantId: '',
+                  unitCost: String(product.purchase_price || 0),
+                }
+              : row
+          )
+        )
+      }
+      setQuickProdLineIdx(null)
+      showToast(`Product "${product.name}" created and selected!`, 'success')
+      triggerSyncRefresh()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create product', 'error')
+    } finally {
+      setSavingQp(false)
+    }
+  }
 
   useEffect(() => {
     loadData()
@@ -484,9 +574,24 @@ export function PurchasesPage() {
                   className="grid grid-cols-12 items-end gap-2 rounded-2xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40"
                 >
                   <div className="col-span-12 sm:col-span-6">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[var(--pixel-text-muted)]">
+                        Product *
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openQuickProductModal(idx)}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#d3e3fd] px-2.5 py-0.5 text-[11px] font-semibold text-[#041e49] hover:bg-[#c2d7fa] dark:bg-[#0842a0] dark:text-[#d3e3fd] cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        New Product
+                      </button>
+                    </div>
                     <PixelSelect
-                      label="Product"
                       value={line.productId}
+                      searchPlaceholder="Search product name, brand, or SKU…"
+                      onAddNew={() => openQuickProductModal(idx)}
+                      addNewLabel="+ New Product"
                       onChange={(e) => {
                         const prodId = e.target.value
                         const found = products.find((p) => p.id === prodId)
@@ -733,6 +838,88 @@ export function PurchasesPage() {
           <PixelButton variant="secondary" onClick={() => setDeleteTarget(null)}>Cancel</PixelButton>
           <PixelButton variant="danger" loading={deleting} onClick={handleDeletePurchase}>Delete</PixelButton>
         </div>
+      </PixelModal>
+
+      {/* Quick Create New Product Modal (directly from Purchase Product column) */}
+      <PixelModal
+        open={quickProdLineIdx !== null}
+        onClose={() => setQuickProdLineIdx(null)}
+        title="New Product (Quick Add)"
+        subtitle="Creates the product and selects it in this purchase row automatically."
+      >
+        <form onSubmit={handleQuickAddProduct} className="space-y-3">
+          <PixelInput
+            label="Product Name *"
+            placeholder="e.g. Samsung Galaxy A55 5G"
+            value={qpName}
+            onChange={(e) => setQpName(e.target.value)}
+            required
+          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <PixelSelect
+              label="Product Type"
+              value={qpType}
+              onChange={(e) => setQpType(e.target.value as ProductType)}
+            >
+              <option value="smartphone">Smartphone</option>
+              <option value="feature_phone">Feature Phone</option>
+              <option value="accessory">Accessory</option>
+              <option value="spare_part">Spare Part</option>
+              <option value="charger">Charger</option>
+              <option value="earphone">Earphone / Audio</option>
+              <option value="smartwatch">Smartwatch</option>
+              <option value="tablet">Tablet</option>
+              <option value="other">Other</option>
+            </PixelSelect>
+            <PixelSelect
+              label="Category"
+              value={qpCatId}
+              onChange={(e) => setQpCatId(e.target.value)}
+            >
+              <option value="">Uncategorized</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </PixelSelect>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <PixelInput label="Brand" placeholder="e.g. Samsung" value={qpBrand} onChange={(e) => setQpBrand(e.target.value)} />
+            <PixelInput label="Model" placeholder="e.g. A55 5G" value={qpModel} onChange={(e) => setQpModel(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <PixelInput label="SKU *" value={qpSku} onChange={(e) => setQpSku(e.target.value)} required />
+            <PixelInput label="Barcode (Optional)" value={qpBarcode} onChange={(e) => setQpBarcode(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <PixelInput
+              label="Purchase Cost (₹)"
+              type="number"
+              min="0"
+              step="0.01"
+              value={qpBuyPrice}
+              onChange={(e) => setQpBuyPrice(e.target.value)}
+            />
+            <PixelInput
+              label="Selling Price (₹)"
+              type="number"
+              min="0"
+              step="0.01"
+              value={qpSellPrice}
+              onChange={(e) => setQpSellPrice(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <PixelButton type="button" variant="secondary" onClick={() => setQuickProdLineIdx(null)}>
+              Cancel
+            </PixelButton>
+            <PixelButton type="submit" loading={savingQp}>
+              <Plus className="h-4 w-4" />
+              Create &amp; Select
+            </PixelButton>
+          </div>
+        </form>
       </PixelModal>
     </div>
   )

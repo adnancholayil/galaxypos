@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowDownLeft, ArrowUpRight, CreditCard, Search } from 'lucide-react'
 import { apiGetWithCache } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useShop } from '../context/ShopContext'
 import { useDebouncedValue } from '../lib/hooks'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
@@ -24,8 +25,9 @@ export function PaymentsPage() {
   const showCreator = isFeatureEnabled('show_creator_name')
   const navigate = useNavigate()
 
-  const [payments, setPayments] = useState<PaymentRecord[]>([])
-  const [partialSales, setPartialSales] = useState<Sale[]>([])
+  const cachedPay = readCache<{ payments: PaymentRecord[]; dueSales?: Sale[] }>('payments')
+  const [payments, setPayments] = useState<PaymentRecord[]>(cachedPay?.payments || [])
+  const [partialSales, setPartialSales] = useState<Sale[]>(cachedPay?.dueSales || [])
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 160)
   const [directionFilter, setDirectionFilter] = useState('all')
@@ -33,8 +35,8 @@ export function PaymentsPage() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [page, setPage] = useState(1)
-  const pageSize = 25
-  const [loading, setLoading] = useState(true)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedPay)
 
   const loadData = useCallback(async () => {
     if (!health.ok && isOnline) {

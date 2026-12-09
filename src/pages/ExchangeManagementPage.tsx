@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { ArrowLeftRight, Plus } from 'lucide-react'
-import { apiGet, apiPost } from '../lib/api'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowLeftRight, Plus, Search } from 'lucide-react'
+import { apiGetWithCache, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -11,6 +12,7 @@ import {
   CreatorTag,
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -26,9 +28,13 @@ export function ExchangeManagementPage() {
   const { showToast } = useToast()
   const confirm = useConfirm()
 
-  const [exchanges, setExchanges] = useState<ExchangeRecord[]>([])
+  const cachedExchanges = readCache<{ exchanges: ExchangeRecord[] }>('exchanges')
+  const [exchanges, setExchanges] = useState<ExchangeRecord[]>(cachedExchanges?.exchanges || [])
   const [products, setProducts] = useState<Product[]>([])
-  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedExchanges)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [customerName, setCustomerName] = useState('')
@@ -58,11 +64,11 @@ export function ExchangeManagementPage() {
     }
     try {
       const [eRes, pRes] = await Promise.all([
-        apiGet<{ exchanges: ExchangeRecord[] }>('/api/exchanges'),
-        apiGet<{ products: Product[] }>('/api/products'),
+        apiGetWithCache<{ exchanges: ExchangeRecord[] }>('exchanges', '/api/exchanges'),
+        apiGetWithCache<{ products: Product[] }>('products', '/api/products'),
       ])
-      setExchanges(eRes.exchanges || [])
-      setProducts(pRes.products || [])
+      setExchanges(eRes.data.exchanges || [])
+      setProducts(pRes.data.products || [])
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to load exchanges', 'error')
     } finally {
@@ -130,6 +136,27 @@ export function ExchangeManagementPage() {
     }
   }
 
+  useEffect(() => {
+    setPage(1)
+  }, [search])
+
+  const filteredExchanges = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return exchanges
+    return exchanges.filter(
+      (ex) =>
+        ex.exchange_number.toLowerCase().includes(q) ||
+        (ex.customer_name || '').toLowerCase().includes(q) ||
+        (ex.customer_phone || '').toLowerCase().includes(q) ||
+        (ex.returned_items || []).some((i) => i.product_name.toLowerCase().includes(q)) ||
+        (ex.replacement_items || []).some((i) => i.product_name.toLowerCase().includes(q))
+    )
+  }, [exchanges, search])
+
+  const totalPages = Math.max(1, Math.ceil(filteredExchanges.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const paginatedExchanges = filteredExchanges.slice((safePage - 1) * pageSize, safePage * pageSize)
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -144,12 +171,21 @@ export function ExchangeManagementPage() {
         }
       />
 
-      {!loading && exchanges.length === 0 ? (
+      <PixelCard className="p-4">
+        <PixelInput
+          placeholder="Search exchanges by number, customer, or product..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          leftIcon={<Search className="h-4 w-4" />}
+        />
+      </PixelCard>
+
+      {!loading && filteredExchanges.length === 0 ? (
         <EmptyState
           icon={<ArrowLeftRight className="h-7 w-7" />}
-          title="No product exchanges yet"
-          description="Record product swaps here with automatic stock adjustments and payment settlement."
-          action={<PixelButton onClick={() => setModalOpen(true)}>Record Exchange</PixelButton>}
+          title={search ? 'No matching exchanges' : 'No product exchanges yet'}
+          description={search ? 'Try clearing your search filter.' : 'Record product swaps here with automatic stock adjustments and payment settlement.'}
+          action={!search ? <PixelButton onClick={() => setModalOpen(true)}>Record Exchange</PixelButton> : undefined}
         />
       ) : (
         <PixelCard className="overflow-hidden">
@@ -165,7 +201,7 @@ export function ExchangeManagementPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {exchanges.map((ex) => (
+                {paginatedExchanges.map((ex) => (
                   <tr key={ex.id}>
                     <td className="px-4 py-3.5 font-bold text-[#1a73e8]">
                       <div>{ex.exchange_number}</div>
@@ -190,6 +226,9 @@ export function ExchangeManagementPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="border-t border-slate-100 px-4 py-3 dark:border-slate-800">
+            <PaginationBar page={safePage} totalPages={totalPages} totalItems={filteredExchanges.length} pageSize={pageSize} onPageChange={setPage} />
           </div>
         </PixelCard>
       )}

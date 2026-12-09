@@ -31,6 +31,7 @@ import {
 } from 'lucide-react'
 import { useShop } from '../context/ShopContext'
 import { apiGetWithCache } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { formatINR, formatISTDateTime } from '../lib/format'
 import type { DashboardMetrics, Product, Purchase, Sale, ServiceRecord } from '../types/database'
 import type { FeatureSettings } from '../types/database'
@@ -77,12 +78,19 @@ export function DashboardPage() {
   const { shop, health, isFeatureEnabled, dashboardWidgets, isOnline, queuedBills, syncingOffline, syncQueuedBills, syncTick } = useShop()
   const navigate = useNavigate()
 
-  const [metrics, setMetrics] = useState<DashboardMetrics | null>(null)
-  const [recentSales, setRecentSales] = useState<Sale[]>([])
-  const [recentPurchases, setRecentPurchases] = useState<Purchase[]>([])
-  const [lowStockProducts, setLowStockProducts] = useState<Product[]>([])
-  const [pendingRepairs, setPendingRepairs] = useState<ServiceRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const cachedDash = readCache<{
+    metrics: DashboardMetrics
+    recentSales: Sale[]
+    recentPurchases?: Purchase[]
+    lowStockProducts: Product[]
+    pendingRepairs: ServiceRecord[]
+  }>('dashboard')
+  const [metrics, setMetrics] = useState<DashboardMetrics | null>(cachedDash?.metrics || null)
+  const [recentSales, setRecentSales] = useState<Sale[]>(cachedDash?.recentSales || [])
+  const [recentPurchases, setRecentPurchases] = useState<Purchase[]>(cachedDash?.recentPurchases || [])
+  const [lowStockProducts, setLowStockProducts] = useState<Product[]>(cachedDash?.lowStockProducts || [])
+  const [pendingRepairs, setPendingRepairs] = useState<ServiceRecord[]>(cachedDash?.pendingRepairs || [])
+  const [loading, setLoading] = useState(!cachedDash)
 
   const loadDashboard = useCallback(async () => {
     if (!health.ok && isOnline) {

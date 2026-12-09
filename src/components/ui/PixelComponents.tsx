@@ -119,10 +119,104 @@ PixelInput.displayName = 'PixelInput'
 interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   label?: string
   error?: string
+  searchable?: boolean
+  searchPlaceholder?: string
+  onAddNew?: () => void
+  addNewLabel?: string
 }
 
-export function PixelSelect({ label, error, className = '', id, children, ...rest }: SelectProps) {
+interface ParsedSelectOption {
+  value: string
+  label: string
+  group?: string
+  disabled?: boolean
+}
+
+function getNodeText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(getNodeText).join('')
+  if (React.isValidElement(node)) {
+    const props = node.props as { children?: React.ReactNode }
+    return getNodeText(props.children)
+  }
+  return ''
+}
+
+function extractSelectOptions(children: React.ReactNode, groupLabel?: string): ParsedSelectOption[] {
+  const result: ParsedSelectOption[] = []
+  React.Children.forEach(children, (child) => {
+    if (!React.isValidElement(child)) return
+    const props = child.props as {
+      value?: string | number
+      label?: string
+      disabled?: boolean
+      children?: React.ReactNode
+    }
+    if (child.type === 'optgroup') {
+      result.push(...extractSelectOptions(props.children, props.label || groupLabel))
+    } else if (child.type === 'option') {
+      const label = getNodeText(props.children).trim() || String(props.label || props.value || '')
+      const value = props.value !== undefined ? String(props.value) : label
+      result.push({
+        value,
+        label,
+        group: groupLabel,
+        disabled: Boolean(props.disabled),
+      })
+    } else if (props.children) {
+      result.push(...extractSelectOptions(props.children, groupLabel))
+    }
+  })
+  return result
+}
+
+export function PixelSelect({
+  label,
+  error,
+  searchable = true,
+  searchPlaceholder = 'Search option…',
+  onAddNew,
+  addNewLabel = '+ Add New',
+  className = '',
+  id,
+  children,
+  value,
+  defaultValue,
+  onChange,
+  disabled,
+  name,
+  ...rest
+}: SelectProps) {
   const selectId = id || (label ? label.toLowerCase().replace(/[^a-z0-9]+/g, '-') : undefined)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+
+  const options = useMemo(() => extractSelectOptions(children), [children])
+  const currentValue = value !== undefined ? String(value) : defaultValue !== undefined ? String(defaultValue) : options[0]?.value || ''
+  const selectedOpt = useMemo(
+    () => options.find((o) => o.value === currentValue),
+    [options, currentValue]
+  )
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        (o.group && o.group.toLowerCase().includes(q))
+    )
+  }, [options, query])
+
+  const triggerChange = (nextVal: string) => {
+    if (!onChange) return
+    const syntheticEvent = {
+      target: { value: nextVal, name: name || '' },
+      currentTarget: { value: nextVal, name: name || '' },
+    } as unknown as React.ChangeEvent<HTMLSelectElement>
+    onChange(syntheticEvent)
+  }
+
   return (
     <div className="w-full space-y-1.5">
       {label && (
@@ -135,11 +229,111 @@ export function PixelSelect({ label, error, className = '', id, children, ...res
       )}
       <select
         id={selectId}
-        className={`h-10 w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] px-3 text-base sm:text-sm font-normal text-[var(--pixel-text)] focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${className}`}
+        name={name}
+        value={value}
+        defaultValue={defaultValue}
+        onChange={onChange}
+        disabled={disabled}
+        tabIndex={searchable ? -1 : undefined}
+        aria-hidden={searchable ? undefined : undefined}
+        className={
+          searchable
+            ? 'sr-only'
+            : `h-10 w-full rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] px-3 text-base sm:text-sm font-normal text-[var(--pixel-text)] focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 dark:focus:border-[#a8c7fa] ${className}`
+        }
         {...rest}
       >
         {children}
       </select>
+
+      {searchable && (
+        <>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setQuery('')
+              setOpen(true)
+            }}
+            className={`flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-[var(--pixel-border)] bg-[var(--pixel-surface)] px-3 text-left text-base sm:text-sm font-normal text-[var(--pixel-text)] transition-colors hover:border-[#0b57d0]/60 focus:border-[#0b57d0] focus:outline-none focus:ring-2 focus:ring-[#0b57d0]/20 disabled:opacity-50 cursor-pointer ${className}`}
+          >
+            <span className="truncate">{selectedOpt?.label || currentValue || 'Select…'}</span>
+            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--pixel-text-muted)]" />
+          </button>
+
+          <PixelModal
+            open={open}
+            onClose={() => setOpen(false)}
+            title={label || 'Select Option'}
+            maxWidth="max-w-md"
+          >
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <PixelInput
+                  autoFocus
+                  placeholder={searchPlaceholder}
+                  leftIcon={<Search className="h-4 w-4" />}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                {onAddNew && (
+                  <PixelButton
+                    type="button"
+                    size="sm"
+                    variant="tonal"
+                    className="shrink-0"
+                    onClick={() => {
+                      setOpen(false)
+                      onAddNew()
+                    }}
+                  >
+                    {addNewLabel}
+                  </PixelButton>
+                )}
+              </div>
+
+              <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+                {filtered.map((opt, idx) => {
+                  const active = opt.value === currentValue
+                  return (
+                    <button
+                      key={`${opt.value}-${idx}`}
+                      type="button"
+                      disabled={opt.disabled}
+                      onClick={() => {
+                        triggerChange(opt.value)
+                        setOpen(false)
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm transition-colors disabled:opacity-45 cursor-pointer ${
+                        active
+                          ? 'bg-[#d3e3fd] text-[#041e49] font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff]'
+                          : 'hover:bg-[var(--pixel-surface-container)] text-[var(--pixel-text)]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{opt.label}</p>
+                        {opt.group && (
+                          <p className="truncate text-[11px] text-[var(--pixel-text-muted)]">
+                            {opt.group}
+                          </p>
+                        )}
+                      </div>
+                      {active && <Check className="h-4 w-4 shrink-0" />}
+                    </button>
+                  )
+                })}
+
+                {filtered.length === 0 && (
+                  <p className="py-6 text-center text-xs text-[var(--pixel-text-muted)]">
+                    No matching options found.
+                  </p>
+                )}
+              </div>
+            </div>
+          </PixelModal>
+        </>
+      )}
+
       {error && <p className="text-xs font-medium text-[#b3261e]">{error}</p>}
     </div>
   )

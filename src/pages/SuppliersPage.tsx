@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, Plus, Search, Trash2, Truck } from 'lucide-react'
-import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { apiDelete, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -25,10 +26,11 @@ export function SuppliersPage() {
   const { showToast } = useToast()
   const confirm = useConfirm()
 
-  const [suppliers, setSuppliers] = useState<Supplier[]>([])
-  const [purchases, setPurchases] = useState<Purchase[]>([])
+  const cachedSup = readCache<{ suppliers: Supplier[]; purchases: Purchase[] }>('suppliers')
+  const [suppliers, setSuppliers] = useState<Supplier[]>(cachedSup?.suppliers || [])
+  const [purchases, setPurchases] = useState<Purchase[]>(cachedSup?.purchases || [])
   const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!cachedSup)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Supplier | null>(null)
@@ -65,7 +67,7 @@ export function SuppliersPage() {
   const [deleteTarget, setDeleteTarget] = useState<Supplier | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [page, setPage] = useState(1)
-  const pageSize = 24
+  const pageSize = 8
 
   const loadData = useCallback(async () => {
     if (!health.ok) {
@@ -73,7 +75,7 @@ export function SuppliersPage() {
       return
     }
     try {
-      const res = await apiGet<{ suppliers: Supplier[]; purchases: Purchase[] }>('/api/suppliers')
+      const { data: res } = await apiGetWithCache<{ suppliers: Supplier[]; purchases: Purchase[] }>('suppliers', '/api/suppliers')
       setSuppliers(res.suppliers || [])
       setPurchases(res.purchases || [])
     } catch (err) {

@@ -6,7 +6,7 @@ import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
-import { downloadSaleInvoicePdf } from '../lib/invoicePdf'
+import { downloadSaleInvoicePdf, getSaleInvoicePdfFile } from '../lib/invoicePdf'
 import { formatINR, formatISTDateTime, PAYMENT_METHOD_LABELS } from '../lib/format'
 import type { PaymentMethod, Sale, SaleItem, Shop } from '../types/database'
 import {
@@ -145,36 +145,38 @@ export function SaleInvoicePage() {
   }
   const activeShop = shop || fallbackShop
 
-  const handleWhatsAppShare = () => {
+  const handleWhatsAppShare = async () => {
     if (!sale) return
-    const itemLines = items
-      .map(
-        (i, idx) =>
-          `${idx + 1}. ${i.product_name} x${i.quantity} = ${formatINR(i.line_total)}${
-            i.imei_number ? ` (IMEI: ${i.imei_number})` : ''
-          }`
-      )
-      .join('\n')
+    try {
+      const pdfFile = getSaleInvoicePdfFile(activeShop, sale, items, showCreator)
+      const caption = `Invoice ${sale.invoice_number} from ${activeShop.name} • Total: ${formatINR(sale.total_amount)}`
 
-    const msg = [
-      `*${activeShop.name}*`,
-      `Invoice: *${sale.invoice_number}*`,
-      `Date: ${formatISTDateTime(sale.sale_date)}`,
-      sale.customer_name ? `Customer: ${sale.customer_name}` : '',
-      '',
-      itemLines,
-      '',
-      `Total: *${formatINR(sale.total_amount)}*`,
-      sale.balance_due > 0 ? `Paid: ${formatINR(sale.paid_amount)} | Balance Due: *${formatINR(sale.balance_due)}*` : `Paid via ${PAYMENT_METHOD_LABELS[sale.payment_method] || sale.payment_method}`,
-      '',
-      activeShop.invoice_footer || 'Thank you for shopping at Galaxy Mobiles!',
-    ]
-      .filter((line) => line !== '')
-      .join('\n')
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [pdfFile] })
+      ) {
+        await navigator.share({
+          title: `Invoice ${sale.invoice_number}`,
+          text: caption,
+          files: [pdfFile],
+        })
+        return
+      }
 
-    const phone = (sale.customer_phone || '').replace(/\D/g, '')
-    const target = phone.length >= 10 ? `https://wa.me/${phone.length === 10 ? `91${phone}` : phone}` : 'https://wa.me/'
-    window.open(`${target}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
+      // Desktop / browsers without File Share API: download crisp PDF + open WhatsApp chat
+      downloadSaleInvoicePdf(activeShop, sale, items, showCreator)
+      const phone = (sale.customer_phone || '').replace(/\D/g, '')
+      const target =
+        phone.length >= 10 ? `https://wa.me/${phone.length === 10 ? `91${phone}` : phone}` : 'https://wa.me/'
+      window.open(`${target}?text=${encodeURIComponent(caption)}`, '_blank', 'noopener,noreferrer')
+      showToast('Invoice PDF downloaded — attach the PDF file in WhatsApp!', 'success')
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      downloadSaleInvoicePdf(activeShop, sale, items, showCreator)
+      showToast('Invoice PDF downloaded!', 'info')
+    }
   }
 
   if (loading || (shopLoading && !shop && !sale)) {
@@ -266,15 +268,18 @@ export function SaleInvoicePage() {
       />
 
       {printMode === 'thermal' ? (
-        /* 80mm Thermal POS Receipt */
-        <PixelCard className="mx-auto max-w-[340px] p-5 font-mono text-xs text-slate-900 bg-white print:border-0 print:shadow-none">
-          <div className="text-center border-b border-dashed border-slate-400 pb-3 space-y-0.5">
-            <p className="text-base font-bold">{effectiveShop.name}</p>
-            {effectiveShop.address && <p>{effectiveShop.address}</p>}
-            {effectiveShop.phone && <p>Ph: {effectiveShop.phone}</p>}
-            {effectiveShop.gstin && <p>GSTIN: {effectiveShop.gstin}</p>}
+        /* 80mm Thermal POS Receipt — explicit white paper & black ink regardless of Dark Mode */
+        <div
+          style={{ backgroundColor: '#ffffff', color: '#000000' }}
+          className="thermal-receipt mx-auto max-w-[340px] rounded-2xl border border-slate-300 bg-white p-5 font-mono text-xs text-black shadow-sm print:max-w-[80mm] print:rounded-none print:border-0 print:p-2 print:shadow-none"
+        >
+          <div className="text-center border-b border-dashed border-slate-500 pb-3 space-y-0.5 text-black">
+            <p className="text-base font-bold text-black">{effectiveShop.name}</p>
+            {effectiveShop.address && <p className="text-black">{effectiveShop.address}</p>}
+            {effectiveShop.phone && <p className="text-black">Ph: {effectiveShop.phone}</p>}
+            {effectiveShop.gstin && <p className="text-black">GSTIN: {effectiveShop.gstin}</p>}
           </div>
-          <div className="py-2.5 border-b border-dashed border-slate-400 space-y-0.5">
+          <div className="py-2.5 border-b border-dashed border-slate-500 space-y-0.5 text-black">
             <div className="flex justify-between">
               <span>Bill: {sale.invoice_number}</span>
               <span className="uppercase">{sale.status}</span>
@@ -282,17 +287,17 @@ export function SaleInvoicePage() {
             <div>Date: {formatISTDateTime(sale.sale_date)}</div>
             <div>Cust: {sale.customer_name || 'Walk-in'} {sale.customer_phone ? `(${sale.customer_phone})` : ''}</div>
             {showCreator && sale.created_by_name && (
-              <div className="text-[10px] text-slate-600">By: {sale.created_by_name}</div>
+              <div className="text-[10px] text-neutral-700">By: {sale.created_by_name}</div>
             )}
           </div>
-          <div className="py-2 border-b border-dashed border-slate-400 space-y-2">
+          <div className="py-2 border-b border-dashed border-slate-500 space-y-2 text-black">
             {items.map((item) => (
               <div key={item.id}>
                 <div className="flex justify-between font-semibold">
                   <span>{item.product_name}</span>
                   <span>{formatINR(item.line_total)}</span>
                 </div>
-                <div className="text-[11px] text-slate-600">
+                <div className="text-[11px] text-neutral-700">
                   {item.quantity} x {formatINR(item.unit_price)}
                   {item.imei_number ? ` | IMEI:${item.imei_number}` : ''}
                   {item.warranty_months > 0 ? ` | ${item.warranty_months}m Wty` : ''}
@@ -300,7 +305,7 @@ export function SaleInvoicePage() {
               </div>
             ))}
           </div>
-          <div className="py-2.5 space-y-1">
+          <div className="py-2.5 space-y-1 text-black">
             <div className="flex justify-between">
               <span>Subtotal</span>
               <span>{formatINR(sale.subtotal)}</span>
@@ -317,7 +322,7 @@ export function SaleInvoicePage() {
                 <span>+{formatINR(sale.tax_amount)}</span>
               </div>
             )}
-            <div className="flex justify-between text-sm font-bold border-t border-dashed border-slate-400 pt-1.5">
+            <div className="flex justify-between text-sm font-bold border-t border-dashed border-slate-500 pt-1.5">
               <span>TOTAL</span>
               <span>{formatINR(sale.total_amount)}</span>
             </div>
@@ -332,10 +337,10 @@ export function SaleInvoicePage() {
               </div>
             )}
           </div>
-          <p className="pt-3 border-t border-dashed border-slate-400 text-center">
+          <p className="pt-3 border-t border-dashed border-slate-500 text-center text-black">
             {effectiveShop.invoice_footer || 'Thank you! Visit Again.'}
           </p>
-        </PixelCard>
+        </div>
       ) : (
         /* A4 Invoice */
         <PixelCard className="mx-auto max-w-3xl overflow-hidden p-6 sm:p-10 print:border-0 print:shadow-none">

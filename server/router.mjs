@@ -1,5 +1,5 @@
 import { getServerConfig } from './env.mjs'
-import { getSingleShop, getSingleShopId, getSupabaseAdmin } from './supabaseAdmin.mjs'
+import { getSingleShop, getSingleShopId, getSupabaseAdmin, invalidateShopCache } from './supabaseAdmin.mjs'
 import { sheetsToXlsxBuffer } from './lib/xlsx.mjs'
 import { handleInventoryRoutes } from './routes/inventory.mjs'
 import { handleOperationsRoutes } from './routes/operations.mjs'
@@ -786,6 +786,7 @@ export async function handleApiRequest(req, res) {
             if (upsertErr) throw upsertErr
           }
         }
+        invalidateShopCache()
         return sendJson(res, 200, { shop: updated })
       }
     }
@@ -1034,9 +1035,26 @@ export async function handleApiRequest(req, res) {
           .eq('shop_id', shopId)
           .order('name')
         if (!includeInactive) query = query.eq('is_active', true)
-        const { data, error } = await query
+        const [{ data, error }, recentPurchRes] = await Promise.all([
+          query,
+          db
+            .from('purchase_items')
+            .select('product_id, created_at')
+            .eq('shop_id', shopId)
+            .order('created_at', { ascending: false })
+            .limit(250),
+        ])
         if (error) throw error
-        let rows = data || []
+        const lastPurchasedMap = {}
+        for (const pi of recentPurchRes.data || []) {
+          if (pi.product_id && !lastPurchasedMap[pi.product_id]) {
+            lastPurchasedMap[pi.product_id] = pi.created_at
+          }
+        }
+        let rows = (data || []).map((p) => ({
+          ...p,
+          last_purchased_at: lastPurchasedMap[p.id] || p.created_at,
+        }))
         if (q) {
           rows = rows.filter((p) =>
             [p.name, p.brand, p.model, p.sku, p.barcode, p.imei_number, p.serial_number, p.subcategory]
@@ -1405,6 +1423,82 @@ export async function handleApiRequest(req, res) {
           items: iRes.data || [],
           payments: pRes.data || [],
         })
+      }
+      if (method === 'PATCH') {
+        const b = await readJsonBody(req)
+        const { data: existing, error: exErr } = await db
+          .from('sales')
+          .select('*')
+          .eq('id', saleId)
+          .eq('shop_id', shopId)
+          .maybeSingle()
+        if (exErr) throw exErr
+        if (!existing) return sendJson(res, 404, { error: 'Invoice not found' })
+
+        const patch = {}
+        if (b.customer_id !== undefined) patch.customer_id = b.customer_id || null
+        if (b.customer_name !== undefined) patch.customer_name = String(b.customer_name || '').trim()
+        if (b.customer_phone !== undefined) patch.customer_phone = String(b.customer_phone || '').trim()
+        if (b.notes !== undefined) patch.notes = String(b.notes || '').trim()
+        if (b.payment_method !== undefined) patch.payment_method = b.payment_method
+
+        const isCompleted = existing.status === 'completed'
+        let nextTotal = roundMoney(existing.total_amount)
+        const subtotal = roundMoney(existing.subtotal)
+        const taxAmount = roundMoney(existing.tax_amount)
+        const prevPaid = roundMoney(existing.paid_amount)
+        let nextPaid = prevPaid
+
+        if (isCompleted && (b.discount !== undefined || b.paid_amount !== undefined)) {
+          const nextDiscount =
+            b.discount !== undefined ? Math.max(roundMoney(b.discount), 0) : roundMoney(existing.discount)
+          nextTotal = roundMoney(Math.max(subtotal - nextDiscount + taxAmount, 0))
+          const rawPaid =
+            b.paid_amount !== undefined ? Math.max(roundMoney(b.paid_amount), 0) : prevPaid
+          nextPaid = roundMoney(Math.min(rawPaid, nextTotal))
+          const nextBalance = roundMoney(Math.max(nextTotal - nextPaid, 0))
+          patch.discount = nextDiscount
+          patch.total_amount = nextTotal
+          patch.paid_amount = nextPaid
+          patch.balance_due = nextBalance
+          patch.payment_status = nextBalance === 0 ? 'paid' : nextPaid > 0 ? 'partial' : 'unpaid'
+        }
+
+        if (Object.keys(patch).length === 0) {
+          return sendJson(res, 400, { error: 'No sale fields provided to update.' })
+        }
+
+        const { data: updated, error: uErr } = await db
+          .from('sales')
+          .update(patch)
+          .eq('id', saleId)
+          .eq('shop_id', shopId)
+          .select()
+          .maybeSingle()
+        if (uErr) throw uErr
+        if (!updated) return sendJson(res, 404, { error: 'Invoice not found' })
+
+        const deltaPaid = roundMoney(nextPaid - prevPaid)
+        if (isCompleted && deltaPaid !== 0) {
+          const actorName = resolveActorName(req, userData.user, b.created_by_name)
+          await insertSingleWithCreatorFallback(
+            db,
+            'payments',
+            {
+              shop_id: shopId,
+              reference_type: 'sale',
+              reference_id: saleId,
+              amount: Math.abs(deltaPaid),
+              payment_method: updated.payment_method || 'cash',
+              payment_status: updated.payment_status || 'paid',
+              direction: deltaPaid > 0 ? 'in' : 'out',
+              notes: `Invoice edit adjustment for ${updated.invoice_number}`,
+            },
+            actorName
+          ).catch(() => {})
+        }
+
+        return sendJson(res, 200, { sale: updated })
       }
     }
 

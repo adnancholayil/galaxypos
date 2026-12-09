@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, Printer } from 'lucide-react'
 import { jsPDF } from 'jspdf'
-import { apiGet } from '../lib/api'
+import { apiGetWithCache } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatINR, roundMoney, toISTDateString } from '../lib/format'
@@ -13,25 +14,32 @@ export function ProfitLossPage() {
   const { showToast } = useToast()
   const [startDate, setStartDate] = useState(() => `${toISTDateString().slice(0, 7)}-01`)
   const [endDate, setEndDate] = useState(() => toISTDateString())
-  const [sales, setSales] = useState<Sale[]>([])
-  const [services, setServices] = useState<ServiceRecord[]>([])
-  const [expenses, setExpenses] = useState<Expense[]>([])
-  const [returns, setReturns] = useState<SalesReturn[]>([])
-  const [loading, setLoading] = useState(true)
+  const cachedSummary = readCache<{
+    sales: Sale[]
+    services: ServiceRecord[]
+    expenses: Expense[]
+    returns: SalesReturn[]
+  }>(`report_summary_${startDate}_${endDate}`)
+  const [sales, setSales] = useState<Sale[]>(cachedSummary?.sales || [])
+  const [services, setServices] = useState<ServiceRecord[]>(cachedSummary?.services || [])
+  const [expenses, setExpenses] = useState<Expense[]>(cachedSummary?.expenses || [])
+  const [returns, setReturns] = useState<SalesReturn[]>(cachedSummary?.returns || [])
+  const [loading, setLoading] = useState(!cachedSummary)
 
   const loadData = useCallback(async () => {
     if (!health.ok) {
       setLoading(false)
       return
     }
-    setLoading(true)
+    const cacheKey = `report_summary_${startDate}_${endDate}`
+    if (!readCache(cacheKey)) setLoading(true)
     try {
-      const res = await apiGet<{
+      const { data: res } = await apiGetWithCache<{
         sales: Sale[]
         services: ServiceRecord[]
         expenses: Expense[]
         returns: SalesReturn[]
-      }>(`/api/reports/summary?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}`)
+      }>(cacheKey, `/api/reports/summary?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}`)
       setSales(res.sales || [])
       setServices(res.services || [])
       setExpenses(res.expenses || [])

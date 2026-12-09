@@ -3,6 +3,9 @@ import { getServerConfig } from './env.mjs'
 
 let cachedClient = null
 let cachedShopId = null
+let cachedShop = null
+let cachedShopExpiry = 0
+const SHOP_CACHE_TTL_MS = 15000
 
 export function getSupabaseAdmin() {
   const cfg = getServerConfig()
@@ -26,6 +29,9 @@ export function getSupabaseAdmin() {
 }
 
 export async function getSingleShop() {
+  if (cachedShop && Date.now() < cachedShopExpiry) {
+    return cachedShop
+  }
   const db = getSupabaseAdmin()
 
   // Try RPC from 0004_single_shop_pos.sql first; fall back to querying shops table
@@ -33,6 +39,8 @@ export async function getSingleShop() {
   const rpcShop = Array.isArray(rpcData) ? rpcData[0] : rpcData
   if (!rpcError && rpcShop?.id) {
     cachedShopId = rpcShop.id
+    cachedShop = rpcShop
+    cachedShopExpiry = Date.now() + SHOP_CACHE_TTL_MS
     return rpcShop
   }
 
@@ -46,6 +54,8 @@ export async function getSingleShop() {
   if (selErr) throw selErr
   if (existing) {
     cachedShopId = existing.id
+    cachedShop = existing
+    cachedShopExpiry = Date.now() + SHOP_CACHE_TTL_MS
     return existing
   }
 
@@ -64,6 +74,8 @@ export async function getSingleShop() {
 
   if (insErr) throw insErr
   cachedShopId = created.id
+  cachedShop = created
+  cachedShopExpiry = Date.now() + SHOP_CACHE_TTL_MS
   return created
 }
 
@@ -73,7 +85,14 @@ export async function getSingleShopId() {
   return shop.id
 }
 
+export function invalidateShopCache() {
+  cachedShop = null
+  cachedShopExpiry = 0
+}
+
 export function resetShopCache() {
   cachedShopId = null
+  cachedShop = null
+  cachedShopExpiry = 0
   cachedClient = null
 }

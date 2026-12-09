@@ -1,14 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, Download, Lock, Printer, Wallet } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { CheckCircle2, Download, Lock, Printer, Search, Wallet } from 'lucide-react'
 import { jsPDF } from 'jspdf'
-import { apiGet, apiPost } from '../lib/api'
+import { apiGetWithCache, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { useUnsavedChangesWarning } from '../context/UnsavedChangesContext'
 import { formatINR, formatISTDateTime, roundMoney, toISTDateString } from '../lib/format'
 import type { DailyCashClosing } from '../types/database'
-import { PageHeader, PixelBadge, PixelButton, PixelCard, PixelInput, PixelTextarea } from '../components/ui/PixelComponents'
+import { PageHeader, PaginationBar, PixelBadge, PixelButton, PixelCard, PixelInput, PixelTextarea } from '../components/ui/PixelComponents'
 
 interface CashPreview {
   cash_sales: number
@@ -38,13 +39,22 @@ export function DailyCashSummaryPage() {
     cash_refunds: 0,
     cash_paid_suppliers: 0,
   })
-  const [closedRecord, setClosedRecord] = useState<DailyCashClosing | null>(null)
-  const [history, setHistory] = useState<DailyCashClosing[]>([])
+  const cacheKey = `cash_closing_${date}`
+  const cachedClosing = readCache<{
+    closedRecord: DailyCashClosing | null
+    history: DailyCashClosing[]
+    preview: CashPreview
+  }>(cacheKey)
+  const [closedRecord, setClosedRecord] = useState<DailyCashClosing | null>(cachedClosing?.closedRecord || null)
+  const [history, setHistory] = useState<DailyCashClosing[]>(cachedClosing?.history || [])
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyPage, setHistoryPage] = useState(1)
+  const historyPageSize = 5
   const [openingCash, setOpeningCash] = useState('0')
   const [actualCash, setActualCash] = useState('')
   const [closingNotes, setClosingNotes] = useState('')
   const [closing, setClosing] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!cachedClosing)
 
   useUnsavedChangesWarning(
     !closedRecord && Boolean(actualCash.trim() || closingNotes.trim()),
@@ -59,13 +69,13 @@ export function DailyCashSummaryPage() {
       setLoading(false)
       return
     }
-    setLoading(true)
+    if (!readCache(cacheKey)) setLoading(true)
     try {
-      const res = await apiGet<{
+      const { data: res } = await apiGetWithCache<{
         closedRecord: DailyCashClosing | null
         history: DailyCashClosing[]
         preview: CashPreview
-      }>(`/api/cash-closing?date=${encodeURIComponent(date)}`)
+      }>(cacheKey, `/api/cash-closing?date=${encodeURIComponent(date)}`)
       setClosedRecord(res.closedRecord || null)
       setHistory(res.history || [])
       if (res.preview) setPreview(res.preview)
@@ -80,7 +90,7 @@ export function DailyCashSummaryPage() {
     } finally {
       setLoading(false)
     }
-  }, [health.ok, date, showToast])
+  }, [health.ok, cacheKey, date, showToast])
 
   useEffect(() => {
     loadData()
@@ -165,6 +175,24 @@ export function DailyCashSummaryPage() {
       setClosing(false)
     }
   }
+
+  useEffect(() => {
+    setHistoryPage(1)
+  }, [historySearch])
+
+  const filteredHistory = useMemo(() => {
+    const q = historySearch.trim().toLowerCase()
+    if (!q) return history
+    return history.filter(
+      (h) =>
+        h.business_date.toLowerCase().includes(q) ||
+        (h.notes || '').toLowerCase().includes(q)
+    )
+  }, [history, historySearch])
+
+  const historyTotalPages = Math.max(1, Math.ceil(filteredHistory.length / historyPageSize))
+  const safeHistoryPage = Math.min(historyPage, historyTotalPages)
+  const paginatedHistory = filteredHistory.slice((safeHistoryPage - 1) * historyPageSize, safeHistoryPage * historyPageSize)
 
   return (
     <div className="space-y-5">
@@ -317,8 +345,16 @@ export function DailyCashSummaryPage() {
 
       {history.length > 0 && (
         <PixelCard className="overflow-hidden">
-          <div className="p-4 border-b border-[var(--pixel-border)]">
+          <div className="p-4 border-b border-[var(--pixel-border)] flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-extrabold">Recent Daily Closings</h2>
+            <div className="w-full sm:w-64">
+              <PixelInput
+                placeholder="Search closings by date or note..."
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                leftIcon={<Search className="h-3.5 w-3.5" />}
+              />
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -333,7 +369,7 @@ export function DailyCashSummaryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--pixel-border)]">
-                {history.map((h) => (
+                {paginatedHistory.map((h) => (
                   <tr key={h.id}>
                     <td className="px-4 py-3 font-bold">{h.business_date}</td>
                     <td className="px-4 py-3 text-right">{formatINR(h.cash_sales)}</td>
@@ -347,6 +383,9 @@ export function DailyCashSummaryPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="border-t border-[var(--pixel-border)] px-4 py-3">
+            <PaginationBar page={safeHistoryPage} totalPages={historyTotalPages} totalItems={filteredHistory.length} pageSize={historyPageSize} onPageChange={setHistoryPage} />
           </div>
         </PixelCard>
       )}

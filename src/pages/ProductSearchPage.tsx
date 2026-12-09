@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { apiGetWithCache } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useShop } from '../context/ShopContext'
 import { useDebouncedValue } from '../lib/hooks'
 import { formatINR } from '../lib/format'
@@ -41,7 +42,7 @@ export function ProductSearchPage() {
     typeof isFieldEnabled === 'function' ? isFieldEnabled('show_cost_in_search') : true
   )
   const [page, setPage] = useState(1)
-  const pageSize = 30
+  const pageSize = 8
 
   useEffect(() => {
     const qParam = searchParams.get('q')
@@ -49,8 +50,9 @@ export function ProductSearchPage() {
       setQuery(qParam)
     }
   }, [searchParams])
-  const [products, setProducts] = useState<Product[]>([])
-  const [loading, setLoading] = useState(true)
+  const cachedProducts = readCache<{ products: Product[] }>('products')
+  const [products, setProducts] = useState<Product[]>(cachedProducts?.products || [])
+  const [loading, setLoading] = useState(!cachedProducts)
   const [scannerOpen, setScannerOpen] = useState(false)
 
   const loadProducts = useCallback(async () => {

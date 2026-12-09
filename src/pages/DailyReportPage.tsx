@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Download, FileText, Printer } from 'lucide-react'
+import { Download, FileText, Printer, Search } from 'lucide-react'
 import { jsPDF } from 'jspdf'
-import { apiDownload, apiGet } from '../lib/api'
+import { apiDownload, apiGetWithCache } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import {
@@ -46,7 +47,9 @@ export function DailyReportPage() {
   const [products, setProducts] = useState<Product[]>([])
   const [purchases, setPurchases] = useState<Purchase[]>([])
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null)
+  const [salesSearch, setSalesSearch] = useState('')
   const [salesPage, setSalesPage] = useState(1)
+  const salesPageSize = 8
   const [loading, setLoading] = useState(true)
 
   const activeRange = useMemo(() => {
@@ -70,10 +73,29 @@ export function DailyReportPage() {
       setLoading(false)
       return
     }
-    setLoading(true)
+    const summaryCacheKey = `report_summary_${activeRange.start}_${activeRange.end}`
+    const cachedSummary = readCache<{
+      sales: Sale[]
+      unitsSold: number
+      services: ServiceRecord[]
+      expenses: Expense[]
+      returns: SalesReturn[]
+      payments: PaymentRecord[]
+    }>(summaryCacheKey)
+    if (cachedSummary) {
+      setSales(cachedSummary.sales || [])
+      setUnitsSold(cachedSummary.unitsSold || 0)
+      setServices(cachedSummary.services || [])
+      setExpenses(cachedSummary.expenses || [])
+      setReturns(cachedSummary.returns || [])
+      setPayments(cachedSummary.payments || [])
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
     try {
-      const [res, ana, prodRes, purRes] = await Promise.all([
-        apiGet<{
+      const [resWrap, anaWrap, prodWrap, purWrap] = await Promise.all([
+        apiGetWithCache<{
           sales: Sale[]
           unitsSold: number
           services: ServiceRecord[]
@@ -81,25 +103,28 @@ export function DailyReportPage() {
           returns: SalesReturn[]
           payments: PaymentRecord[]
         }>(
+          summaryCacheKey,
           `/api/reports/summary?start=${encodeURIComponent(activeRange.start)}&end=${encodeURIComponent(activeRange.end)}`
         ),
         isFeatureEnabled('advanced_analytics')
-          ? apiGet<AnalyticsPayload>(
+          ? apiGetWithCache<AnalyticsPayload>(
+              `report_analytics_${activeRange.start}_${activeRange.end}`,
               `/api/reports/analytics?start=${encodeURIComponent(activeRange.start)}&end=${encodeURIComponent(activeRange.end)}`
             ).catch(() => null)
           : Promise.resolve(null),
-        apiGet<{ products: Product[] }>('/api/products').catch(() => ({ products: [] })),
-        apiGet<{ purchases: Purchase[] }>('/api/purchases').catch(() => ({ purchases: [] })),
+        apiGetWithCache<{ products: Product[] }>('products', '/api/products').catch(() => ({ data: { products: [] } })),
+        apiGetWithCache<{ purchases: Purchase[] }>('purchases', '/api/purchases').catch(() => ({ data: { purchases: [] } })),
       ])
+      const res = resWrap.data
       setSales(res.sales || [])
       setUnitsSold(res.unitsSold || 0)
       setServices(res.services || [])
       setExpenses(res.expenses || [])
       setReturns(res.returns || [])
       setPayments(res.payments || [])
-      setProducts(prodRes.products || [])
-      setPurchases(purRes.purchases || [])
-      setAnalytics(ana)
+      setProducts(prodWrap.data.products || [])
+      setPurchases(purWrap.data.purchases || [])
+      setAnalytics(anaWrap?.data || null)
       setSalesPage(1)
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to load reports', 'error')
@@ -394,45 +419,78 @@ export function DailyReportPage() {
         </div>
       )}
       <PixelCard className="overflow-hidden">
-        <div className="border-b border-[var(--pixel-border)] px-5 py-3.5 flex items-center justify-between">
-          <h3 className="text-base font-extrabold">Sales History ({sales.length})</h3>
-          <span className="text-xs text-[var(--pixel-text-muted)]">Tap invoice to view / print</span>
-        </div>
-        {sales.length === 0 ? (
-          <p className="px-5 py-6 text-center text-xs text-[var(--pixel-text-muted)]">No completed sales in this period.</p>
-        ) : (
-          <>
-            <div className="divide-y divide-[var(--pixel-border)]">
-              {sales.slice((salesPage - 1) * 15, salesPage * 15).map((s) => (
-                <div
-                  key={s.id}
-                  onClick={() => navigate(`/sales/invoice/${s.id}`)}
-                  className="flex items-center justify-between px-5 py-3 text-xs sm:text-sm hover:bg-[var(--pixel-surface-container)]/50 cursor-pointer"
-                >
-                  <div>
-                    <p className="font-semibold text-[var(--pixel-text)]">
-                      {s.invoice_number} — {s.customer_name || 'Walk-in'}
-                    </p>
-                    <p className="text-[11px] text-[var(--pixel-text-muted)]">{formatISTDateTime(s.sale_date)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold">{formatINR(s.total_amount)}</p>
-                    <PixelBadge tone={s.balance_due > 0 ? 'amber' : 'green'}>
-                      {PAYMENT_METHOD_LABELS[s.payment_method] || s.payment_method}
-                    </PixelBadge>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <PaginationBar
-              page={salesPage}
-              totalPages={Math.max(1, Math.ceil(sales.length / 15))}
-              totalItems={sales.length}
-              pageSize={15}
-              onPageChange={setSalesPage}
+        <div className="border-b border-[var(--pixel-border)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-extrabold">Sales History ({sales.length})</h3>
+            <span className="text-xs text-[var(--pixel-text-muted)]">Tap invoice to view / print</span>
+          </div>
+          <div className="w-full sm:w-64">
+            <PixelInput
+              placeholder="Search invoices or customers..."
+              value={salesSearch}
+              onChange={(e) => {
+                setSalesSearch(e.target.value)
+                setSalesPage(1)
+              }}
+              leftIcon={<Search className="h-3.5 w-3.5" />}
             />
-          </>
-        )}
+          </div>
+        </div>
+        {(() => {
+          const q = salesSearch.trim().toLowerCase()
+          const filteredReportSales = !q
+            ? sales
+            : sales.filter(
+                (s) =>
+                  s.invoice_number.toLowerCase().includes(q) ||
+                  (s.customer_name || '').toLowerCase().includes(q) ||
+                  (s.customer_phone || '').toLowerCase().includes(q)
+              )
+          if (filteredReportSales.length === 0) {
+            return (
+              <p className="px-5 py-6 text-center text-xs text-[var(--pixel-text-muted)]">
+                {salesSearch ? 'No matching invoices in this period.' : 'No completed sales in this period.'}
+              </p>
+            )
+          }
+          const totalSalesPages = Math.max(1, Math.ceil(filteredReportSales.length / salesPageSize))
+          const safeSalesPage = Math.min(salesPage, totalSalesPages)
+          return (
+            <>
+              <div className="divide-y divide-[var(--pixel-border)]">
+                {filteredReportSales
+                  .slice((safeSalesPage - 1) * salesPageSize, safeSalesPage * salesPageSize)
+                  .map((s) => (
+                    <div
+                      key={s.id}
+                      onClick={() => navigate(`/sales/invoice/${s.id}`)}
+                      className="flex items-center justify-between px-5 py-3 text-xs sm:text-sm hover:bg-[var(--pixel-surface-container)]/50 cursor-pointer"
+                    >
+                      <div>
+                        <p className="font-semibold text-[var(--pixel-text)]">
+                          {s.invoice_number} — {s.customer_name || 'Walk-in'}
+                        </p>
+                        <p className="text-[11px] text-[var(--pixel-text-muted)]">{formatISTDateTime(s.sale_date)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold">{formatINR(s.total_amount)}</p>
+                        <PixelBadge tone={s.balance_due > 0 ? 'amber' : 'green'}>
+                          {PAYMENT_METHOD_LABELS[s.payment_method] || s.payment_method}
+                        </PixelBadge>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+              <PaginationBar
+                page={safeSalesPage}
+                totalPages={totalSalesPages}
+                totalItems={filteredReportSales.length}
+                pageSize={salesPageSize}
+                onPageChange={setSalesPage}
+              />
+            </>
+          )
+        })()}
       </PixelCard>
     </div>
   )

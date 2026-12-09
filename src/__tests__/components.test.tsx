@@ -193,6 +193,9 @@ import { SettingsPage } from '../pages/SettingsPage'
 import { HomeOrdersSection } from '../components/HomeOrdersSection'
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal'
 import { NewSalePage } from '../pages/NewSalePage'
+import { SalesHistoryPage } from '../pages/SalesHistoryPage'
+import { SaleInvoicePage } from '../pages/SaleInvoicePage'
+import { PixelSelect } from '../components/ui/PixelComponents'
 import { apiGet, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
 
 function wrap(ui: React.ReactElement) {
@@ -609,6 +612,10 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
   })
 
   it('generates valid EAN-13 barcode and renders vector SVG labels on BarcodeManagementPage', async () => {
+    vi.mocked(apiGetWithCache).mockImplementation(async (_k: string, path: string) => {
+      if (path === '/api/products') return { data: { products: mockProducts }, fromCache: false }
+      return { data: {}, fromCache: false }
+    })
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/api/products') return { products: mockProducts }
       return {}
@@ -858,8 +865,16 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
       </ThemeProvider>
     )
 
+    // Top product cards are hidden by default until toggled
+    expect(screen.queryByRole('button', { name: /Show Cards/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Show Cards/i }))
+
     const productBtn = await screen.findByText('Apple 20W USB-C Adapter')
     fireEvent.click(productBtn)
+
+    // Default payment method is cash
+    const paymentSelect = screen.getByLabelText(/^Method$/i) as HTMLSelectElement
+    expect(paymentSelect.value).toBe('cash')
 
     fireEvent.click(screen.getByRole('button', { name: /go back/i }))
     expect(await screen.findByText('Leave Billing Screen?')).toBeInTheDocument()
@@ -870,5 +885,150 @@ describe('Single-Owner PWA POS Pages & Offline Queue', () => {
     expect(screen.getByLabelText('Unit price for Apple 20W USB-C Adapter')).toBeInTheDocument()
 
     clearSavedCart()
+  })
+
+  it('renders PixelSelect as a searchable dropdown that filters options', async () => {
+    const handleChange = vi.fn()
+    wrap(
+      <PixelSelect label="Select Brand" value="apple" onChange={(e) => handleChange(e.target.value)}>
+        <option value="apple">Apple</option>
+        <option value="samsung">Samsung</option>
+        <option value="oneplus">OnePlus</option>
+      </PixelSelect>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Apple/i }))
+    const filterInput = await screen.findByPlaceholderText(/Search option/i)
+    fireEvent.change(filterInput, { target: { value: 'sam' } })
+
+    expect(screen.getByRole('button', { name: /^Samsung$/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^OnePlus$/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Samsung$/i }))
+    expect(handleChange).toHaveBeenCalledWith('samsung')
+  })
+
+  it('allows editing an invoice in SalesHistoryPage and calls PATCH /api/sales/:id', async () => {
+    const sampleSale = {
+      id: 'sale-100',
+      shop_id: 'shop-1',
+      customer_id: null,
+      invoice_number: 'GM-1001',
+      customer_name: 'Ramesh',
+      customer_phone: '9876543210',
+      subtotal: 1000,
+      discount: 0,
+      tax_amount: 0,
+      total_amount: 1000,
+      total_cost: 700,
+      gross_profit: 300,
+      paid_amount: 1000,
+      balance_due: 0,
+      payment_method: 'cash',
+      payment_status: 'paid',
+      status: 'completed',
+      notes: 'First bill',
+      sale_date: '2026-12-08T10:00:00Z',
+      created_at: '2026-12-08T10:00:00Z',
+    }
+    vi.mocked(apiGetWithCache).mockImplementation(async (key: string) => {
+      if (key.startsWith('sales_')) return { data: { sales: [sampleSale] }, fromCache: false }
+      if (key === 'customers') return { data: { customers: [] }, fromCache: false }
+      return { data: {}, fromCache: false }
+    })
+    vi.mocked(apiPatch).mockResolvedValueOnce({ sale: { ...sampleSale, discount: 100, total_amount: 900 } })
+
+    wrap(<SalesHistoryPage />)
+    expect(await screen.findByText('GM-1001')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTitle('Edit Sale'))
+    expect(await screen.findByText(/Edit Sale: GM-1001/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Discount \(₹\)/i), { target: { value: '100' } })
+    fireEvent.change(screen.getByLabelText(/Paid Amount \(₹\)/i), { target: { value: '900' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save Changes$/i }))
+
+    expect(await screen.findByText('Save Sale Changes?')).toBeInTheDocument()
+    const confirmBtns = screen.getAllByRole('button', { name: /^Save Changes$/i })
+    fireEvent.click(confirmBtns[confirmBtns.length - 1])
+
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenCalledWith(
+        '/api/sales/sale-100',
+        expect.objectContaining({
+          discount: 100,
+          customer_name: 'Ramesh',
+        })
+      )
+    })
+  })
+
+  it('uses explicit white thermal receipt styling and PDF WhatsApp button on SaleInvoicePage', async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce({
+      sale: {
+        id: 'sale-200',
+        shop_id: 'shop-1',
+        customer_id: null,
+        invoice_number: 'GM-2001',
+        customer_name: 'Suresh',
+        customer_phone: '9988776655',
+        subtotal: 500,
+        discount: 0,
+        tax_amount: 0,
+        total_amount: 500,
+        total_cost: 300,
+        gross_profit: 200,
+        paid_amount: 500,
+        balance_due: 0,
+        payment_method: 'cash',
+        payment_status: 'paid',
+        status: 'completed',
+        notes: '',
+        sale_date: '2026-12-08T10:00:00Z',
+        created_at: '2026-12-08T10:00:00Z',
+      },
+      items: [
+        {
+          id: 'item-1',
+          sale_id: 'sale-200',
+          shop_id: 'shop-1',
+          product_id: 'prod-2',
+          product_name: 'Apple 20W USB-C Adapter',
+          sku: 'APL-20W',
+          quantity: 1,
+          unit_price: 500,
+          cost_price: 300,
+          discount: 0,
+          tax_rate: 0,
+          line_total: 500,
+          warranty_months: 6,
+          created_at: '2026-12-08T10:00:00Z',
+        },
+      ],
+      payments: [],
+    })
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <MemoryRouter initialEntries={['/sales/invoice/sale-200']}>
+              <Routes>
+                <Route path="/sales/invoice/:id" element={<SaleInvoicePage />} />
+              </Routes>
+            </MemoryRouter>
+          </ConfirmProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    )
+
+    expect((await screen.findAllByText(/GM-2001/i)).length).toBeGreaterThan(0)
+    const shareBtn = screen.getByRole('button', { name: /^WhatsApp$/i })
+    expect(shareBtn).toBeInTheDocument()
+
+    // Switch to 80mm thermal layout and ensure white paper wrapper has explicit thermal-receipt class
+    fireEvent.click(screen.getByRole('button', { name: /80mm Thermal/i }))
+    const receipt = document.querySelector('.thermal-receipt')
+    expect(receipt).not.toBeNull()
+    expect(receipt?.className).toContain('bg-white')
   })
 })

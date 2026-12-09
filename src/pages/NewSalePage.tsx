@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   CheckCircle2,
   CloudOff,
+  Eye,
+  EyeOff,
   Minus,
   Plus,
   ScanBarcode,
@@ -38,6 +40,7 @@ const BarcodeScannerModal = lazy(() =>
 )
 import {
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -114,6 +117,9 @@ export function NewSalePage() {
   const [customerPhone, setCustomerPhone] = useState(() => saved?.customerPhone ?? '')
   const [notes, setNotes] = useState(() => saved?.notes ?? '')
   const [scannerOpen, setScannerOpen] = useState(false)
+  const [showProductCards, setShowProductCards] = useState(false)
+  const [productPage, setProductPage] = useState(1)
+  const [isCartInView, setIsCartInView] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey())
 
@@ -282,22 +288,64 @@ export function NewSalePage() {
 
   const filteredProducts = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase()
-    if (!q) return products.slice(0, 20)
-    return products
-      .filter((p) => {
-        const directMatch = [p.name, p.brand, p.model, p.sku, p.barcode, p.imei_number, p.serial_number]
-          .filter(Boolean)
-          .some((v) => String(v).toLowerCase().includes(q))
-        if (directMatch) return true
-        return (p.product_variants || []).some((v) =>
-          [v.variant_name, v.sku, v.barcode].filter(Boolean).some((s) => String(s).toLowerCase().includes(q))
-        )
-      })
-      .slice(0, 24)
+    const baseList = q
+      ? products.filter((p) => {
+          const directMatch = [
+            p.name,
+            p.brand,
+            p.model,
+            p.sku,
+            p.barcode,
+            p.imei_number,
+            p.serial_number,
+          ]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q))
+          if (directMatch) return true
+          return (p.product_variants || []).some((v) =>
+            [v.variant_name, v.sku, v.barcode]
+              .filter(Boolean)
+              .some((s) => String(s).toLowerCase().includes(q))
+          )
+        })
+      : [...products].sort((a, b) => {
+          const ta = new Date(a.last_purchased_at || a.updated_at || a.created_at).getTime()
+          const tb = new Date(b.last_purchased_at || b.updated_at || b.created_at).getTime()
+          return tb - ta
+        })
+    return baseList
   }, [products, debouncedQuery])
+
+  const productPageSize = 3
+  const productTotalPages = Math.max(1, Math.ceil(filteredProducts.length / productPageSize))
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice((productPage - 1) * productPageSize, productPage * productPageSize),
+    [filteredProducts, productPage]
+  )
+
+  useEffect(() => {
+    setProductPage(1)
+  }, [debouncedQuery, showProductCards])
 
   const cartSectionRef = useRef<HTMLDivElement>(null)
   const allowNegativeStock = isFeatureEnabled('allow_negative_stock')
+
+  useEffect(() => {
+    const el = cartSectionRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsCartInView(false)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        setIsCartInView(Boolean(entry?.isIntersecting))
+      },
+      { threshold: 0.15 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   const handleCloseScanner = useCallback(() => setScannerOpen(false), [])
 
@@ -584,74 +632,115 @@ export function NewSalePage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="space-y-3 lg:col-span-7">
-          <PixelCard className="p-3 sm:p-4">
-            <PixelInput
-              ref={searchInputRef}
-              placeholder="Search phone, accessory, IMEI, SKU, or scan barcode…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && query.trim()) {
-                  e.preventDefault()
-                  handleBarcodeDetected(query.trim())
-                  setQuery('')
-                }
-              }}
-              leftIcon={<Search className="h-4 w-4" />}
-              rightElement={
-                <button
-                  type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="rounded-full p-1.5 text-[#1a73e8] hover:bg-blue-50 cursor-pointer"
-                  aria-label="Scan barcode"
-                >
-                  <ScanBarcode className="h-4 w-4" />
-                </button>
-              }
-            />
+          <PixelCard className="p-3 sm:p-4 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <PixelInput
+                  ref={searchInputRef}
+                  placeholder="Search phone, accessory, IMEI, SKU, or scan barcode…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && query.trim()) {
+                      e.preventDefault()
+                      handleBarcodeDetected(query.trim())
+                      setQuery('')
+                    }
+                  }}
+                  leftIcon={<Search className="h-4 w-4" />}
+                  rightElement={
+                    <button
+                      type="button"
+                      onClick={() => setScannerOpen(true)}
+                      className="rounded-full p-1.5 text-[#1a73e8] hover:bg-blue-50 cursor-pointer"
+                      aria-label="Scan barcode"
+                    >
+                      <ScanBarcode className="h-4 w-4" />
+                    </button>
+                  }
+                />
+              </div>
+              <PixelButton
+                type="button"
+                size="sm"
+                variant={showProductCards ? 'tonal' : 'secondary'}
+                onClick={() => setShowProductCards((v) => !v)}
+                className="shrink-0"
+              >
+                {showProductCards ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {showProductCards ? 'Hide Cards' : 'Show Cards'}
+              </PixelButton>
+            </div>
+            {!showProductCards && !debouncedQuery.trim() && (
+              <p className="text-[11px] text-[var(--pixel-text-muted)]">
+                Type or scan a barcode above to add items, or tap <strong>Show Cards</strong> to browse recent purchased stock.
+              </p>
+            )}
           </PixelCard>
 
-          {loadingProducts ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <SkeletonBox key={i} className="h-20" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {filteredProducts.map((p) => {
-                const inCart = cart.filter((c) => c.product.id === p.id).reduce((s, c) => s + c.quantity, 0)
-                const hasActiveVars = (p.product_variants || []).some((v) => v.is_active)
-                const disabled = !allowNegativeStock && !hasActiveVars && (p.quantity <= 0 || inCart >= p.quantity)
-                return (
-                  <PixelCard
-                    key={p.id}
-                    onClick={() => !disabled && addProductToCart(p)}
-                    className={`flex items-center justify-between gap-2.5 p-3 ${disabled ? 'opacity-60' : ''}`}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{p.name}</p>
-                      <p className="truncate text-[11px] text-slate-500">
-                        {p.brand} {p.model ? `• ${p.model}` : ''} {p.storage ? `• ${p.storage}` : ''}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1">
-                        <PixelBadge tone={p.quantity === 0 ? 'red' : p.quantity <= p.min_stock_level ? 'amber' : 'green'}>
-                          Stock: {p.quantity}
-                        </PixelBadge>
-                        {p.warranty_months > 0 && <PixelBadge tone="blue">{p.warranty_months}m Wty</PixelBadge>}
-                        {inCart > 0 && <PixelBadge tone="blue">In Cart: {inCart}</PixelBadge>}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white">{formatINR(p.selling_price)}</p>
-                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#e8f0fe] px-2 py-0.5 text-[11px] font-medium text-[#174ea6] dark:bg-blue-950 dark:text-blue-300">
-                        <Plus className="h-3 w-3" /> Add
-                      </span>
-                    </div>
-                  </PixelCard>
-                )
-              })}
-            </div>
+          {(showProductCards || Boolean(debouncedQuery.trim())) && (
+            loadingProducts ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <SkeletonBox key={i} className="h-20" />
+                ))}
+              </div>
+            ) : filteredProducts.length === 0 ? (
+              <PixelCard className="p-5 text-center text-xs text-[var(--pixel-text-muted)]">
+                No matching products found for &ldquo;{debouncedQuery.trim()}&rdquo;.
+              </PixelCard>
+            ) : (
+              <PixelCard className="overflow-hidden">
+                <div className="flex items-center justify-between border-b border-[var(--pixel-border)] px-3 py-2 text-[11px] font-semibold text-[var(--pixel-text-muted)]">
+                  <span>
+                    {debouncedQuery.trim()
+                      ? `Search Results (${filteredProducts.length})`
+                      : 'Last Purchased Products (3 per page)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-3">
+                  {paginatedProducts.map((p) => {
+                    const inCart = cart.filter((c) => c.product.id === p.id).reduce((s, c) => s + c.quantity, 0)
+                    const hasActiveVars = (p.product_variants || []).some((v) => v.is_active)
+                    const disabled = !allowNegativeStock && !hasActiveVars && (p.quantity <= 0 || inCart >= p.quantity)
+                    return (
+                      <PixelCard
+                        key={p.id}
+                        onClick={() => !disabled && addProductToCart(p)}
+                        className={`flex items-center justify-between gap-2 p-3 ${disabled ? 'opacity-60' : ''}`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{p.name}</p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            {p.brand} {p.model ? `• ${p.model}` : ''} {p.storage ? `• ${p.storage}` : ''}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            <PixelBadge tone={p.quantity === 0 ? 'red' : p.quantity <= p.min_stock_level ? 'amber' : 'green'}>
+                              Stock: {p.quantity}
+                            </PixelBadge>
+                            {p.warranty_months > 0 && <PixelBadge tone="blue">{p.warranty_months}m Wty</PixelBadge>}
+                            {inCart > 0 && <PixelBadge tone="blue">In Cart: {inCart}</PixelBadge>}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white">{formatINR(p.selling_price)}</p>
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#e8f0fe] px-2 py-0.5 text-[11px] font-medium text-[#174ea6] dark:bg-blue-950 dark:text-blue-300">
+                            <Plus className="h-3 w-3" /> Add
+                          </span>
+                        </div>
+                      </PixelCard>
+                    )
+                  })}
+                </div>
+                <PaginationBar
+                  page={productPage}
+                  totalPages={productTotalPages}
+                  totalItems={filteredProducts.length}
+                  pageSize={productPageSize}
+                  onPageChange={setProductPage}
+                />
+              </PixelCard>
+            )
           )}
         </div>
 
@@ -741,25 +830,31 @@ export function NewSalePage() {
                             </button>
                           </div>
                           {itemImeis.length > 0 ? (
-                            <select
-                              value={item.imeiId || ''}
-                              onChange={(e) => {
-                                const picked = itemImeis.find((x) => x.id === e.target.value)
-                                setCart((prev) =>
-                                  prev.map((c) =>
-                                    c.key === item.key
-                                      ? { ...c, imeiId: picked?.id || null, imeiNumber: picked?.imei_1 || '' }
-                                      : c
+                            <div className="w-36">
+                              <SearchableSelect
+                                value={item.imeiId || ''}
+                                placeholder="Pick IMEI…"
+                                searchPlaceholder="Search IMEI / Serial…"
+                                options={[
+                                  { value: '', label: 'No IMEI / Manual' },
+                                  ...itemImeis.map((im) => ({
+                                    value: im.id,
+                                    label: im.imei_1,
+                                    sublabel: im.serial_number || undefined,
+                                  })),
+                                ]}
+                                onChange={(val) => {
+                                  const picked = itemImeis.find((x) => x.id === val)
+                                  setCart((prev) =>
+                                    prev.map((c) =>
+                                      c.key === item.key
+                                        ? { ...c, imeiId: picked?.id || null, imeiNumber: picked?.imei_1 || '' }
+                                        : c
+                                    )
                                   )
-                                )
-                              }}
-                              className="h-7 w-32 rounded-lg border border-slate-200 bg-white px-2 text-[11px] dark:border-slate-700 dark:bg-slate-900"
-                            >
-                              <option value="">Pick IMEI…</option>
-                              {itemImeis.map((im) => (
-                                <option key={im.id} value={im.id}>{im.imei_1}</option>
-                              ))}
-                            </select>
+                                }}
+                              />
+                            </div>
                           ) : (
                             <input
                               type="text"
@@ -966,7 +1061,7 @@ export function NewSalePage() {
         </div>
       </div>
 
-      {cart.length > 0 && (
+      {cart.length > 0 && !isCartInView && (
         <div className="no-print fixed inset-x-3 bottom-18 z-30 flex items-center justify-between gap-3 rounded-2xl border border-[#0b57d0]/30 bg-[#0b57d0] px-4 py-2.5 text-white shadow-xl lg:hidden">
           <div className="min-w-0">
             <p className="text-[11px] opacity-90">

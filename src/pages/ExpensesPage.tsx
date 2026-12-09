@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Edit3, Plus, Receipt, Search, Trash2 } from 'lucide-react'
-import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api'
+import { apiDelete, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -11,6 +12,7 @@ import {
   CreatorTag,
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -28,10 +30,13 @@ export function ExpensesPage() {
   const { showToast } = useToast()
   const confirm = useConfirm()
 
-  const [expenses, setExpenses] = useState<Expense[]>([])
+  const cachedExpenses = readCache<{ expenses: Expense[] }>('expenses')
+  const [expenses, setExpenses] = useState<Expense[]>(cachedExpenses?.expenses || [])
   const [search, setSearch] = useState('')
   const [catFilter, setCatFilter] = useState('all')
-  const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState(1)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedExpenses)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Expense | null>(null)
@@ -60,7 +65,7 @@ export function ExpensesPage() {
       return
     }
     try {
-      const res = await apiGet<{ expenses: Expense[] }>('/api/expenses')
+      const { data: res } = await apiGetWithCache<{ expenses: Expense[] }>('expenses', '/api/expenses')
       setExpenses(res.expenses || [])
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to load expenses', 'error')
@@ -82,6 +87,13 @@ export function ExpensesPage() {
     })
   }, [expenses, search, catFilter])
 
+  useEffect(() => {
+    setPage(1)
+  }, [search, catFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const paginatedExpenses = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
   const totalAmount = filtered.reduce((s, e) => s + Number(e.amount || 0), 0)
 
   const openModal = (exp?: Expense) => {
@@ -222,7 +234,7 @@ export function ExpensesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filtered.map((exp) => (
+                {paginatedExpenses.map((exp) => (
                   <tr key={exp.id}>
                     <td className="px-4 py-3.5 text-xs text-slate-500">{formatISTDateTime(exp.expense_date)}</td>
                     <td className="px-4 py-3.5">
@@ -247,6 +259,9 @@ export function ExpensesPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="border-t border-slate-100 px-4 py-3 dark:border-slate-800">
+            <PaginationBar page={safePage} totalPages={totalPages} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
           </div>
         </PixelCard>
       )}

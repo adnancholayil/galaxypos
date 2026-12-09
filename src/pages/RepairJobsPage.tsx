@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CheckCircle2, Smartphone, Truck, Wrench } from 'lucide-react'
-import { apiGet, apiPatch } from '../lib/api'
+import { apiGetWithCache, apiPatch } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -11,6 +12,7 @@ import {
   CreatorTag,
   EmptyState,
   PageHeader,
+  PaginationBar,
   PixelBadge,
   PixelButton,
   PixelCard,
@@ -25,11 +27,14 @@ export function RepairJobsPage() {
   const confirm = useConfirm()
   const navigate = useNavigate()
 
-  const [jobs, setJobs] = useState<ServiceRecord[]>([])
+  const cachedJobs = readCache<{ jobs: ServiceRecord[] }>('services_jobs')
+  const [jobs, setJobs] = useState<ServiceRecord[]>(cachedJobs?.jobs || [])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [deliveryFilter, setDeliveryFilter] = useState('all')
-  const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState(1)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedJobs)
 
   const loadJobs = useCallback(async () => {
     if (!health.ok) {
@@ -37,7 +42,7 @@ export function RepairJobsPage() {
       return
     }
     try {
-      const res = await apiGet<{ jobs: ServiceRecord[] }>('/api/services/jobs')
+      const { data: res } = await apiGetWithCache<{ jobs: ServiceRecord[] }>('services_jobs', '/api/services/jobs')
       setJobs(res.jobs || [])
     } finally {
       setLoading(false)
@@ -78,6 +83,14 @@ export function RepairJobsPage() {
       .filter(Boolean)
       .some((v) => String(v).toLowerCase().includes(q))
   })
+
+  useEffect(() => {
+    setPage(1)
+  }, [search, statusFilter, deliveryFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const paginatedJobs = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   return (
     <div className="space-y-5">
@@ -126,8 +139,9 @@ export function RepairJobsPage() {
           description="Register new repair jobs from Mobile Service Management."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          {filtered.map((j) => (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {paginatedJobs.map((j) => (
             <PixelCard key={j.id} className="p-5 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -192,6 +206,8 @@ export function RepairJobsPage() {
               </div>
             </PixelCard>
           ))}
+          </div>
+          <PaginationBar page={safePage} totalPages={totalPages} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
         </div>
       )}
     </div>

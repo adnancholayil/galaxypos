@@ -11,6 +11,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { apiGetWithCache, apiPatch, apiPost } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -56,20 +57,32 @@ export function StockManagementPage({
   const [tab, setTab] = useState<StockTab>(initialTab)
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all')
   const [search, setSearch] = useState('')
+  const [moveSearch, setMoveSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 150)
   const [page, setPage] = useState(1)
   const [locPage, setLocPage] = useState(1)
   const [imeiPage, setImeiPage] = useState(1)
   const [movePage, setMovePage] = useState(1)
-  const pageSize = 25
+  const pageSize = 8
 
-  const [products, setProducts] = useState<Product[]>([])
-  const [movements, setMovements] = useState<StockMovement[]>([])
-  const [locations, setLocations] = useState<StockLocation[]>([])
-  const [locationStock, setLocationStock] = useState<LocationStockRow[]>([])
-  const [transfers, setTransfers] = useState<StockTransfer[]>([])
-  const [imeis, setImeis] = useState<ProductImei[]>([])
-  const [loading, setLoading] = useState(true)
+  const cachedProducts = readCache<{ products: Product[] }>('products')
+  const [products, setProducts] = useState<Product[]>(cachedProducts?.products || [])
+  const [movements, setMovements] = useState<StockMovement[]>(
+    () => readCache<{ movements: StockMovement[] }>('stock_movements')?.movements || []
+  )
+  const [locations, setLocations] = useState<StockLocation[]>(
+    () => readCache<{ locations: StockLocation[] }>('locations')?.locations || []
+  )
+  const [locationStock, setLocationStock] = useState<LocationStockRow[]>(
+    () => readCache<{ locationStock: LocationStockRow[] }>('location_stock')?.locationStock || []
+  )
+  const [transfers, setTransfers] = useState<StockTransfer[]>(
+    () => readCache<{ transfers: StockTransfer[] }>('stock_transfers')?.transfers || []
+  )
+  const [imeis, setImeis] = useState<ProductImei[]>(
+    () => readCache<{ imeis: ProductImei[] }>('imeis')?.imeis || []
+  )
+  const [loading, setLoading] = useState(!cachedProducts)
 
   // Stock adjustment modal & inline page
   const [adjustTarget, setAdjustTarget] = useState<Product | null>(null)
@@ -221,9 +234,23 @@ export function StockManagementPage({
     () => filteredImeis.slice((imeiPage - 1) * pageSize, imeiPage * pageSize),
     [filteredImeis, imeiPage]
   )
+  const filteredMovements = useMemo(() => {
+    const q = moveSearch.trim().toLowerCase()
+    if (!q) return movements
+    return movements.filter((m) =>
+      [m.products?.name, m.movement_type, m.reason, m.created_by_name]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    )
+  }, [movements, moveSearch])
+
+  useEffect(() => {
+    setMovePage(1)
+  }, [moveSearch])
+
   const paginatedMovements = useMemo(
-    () => movements.slice((movePage - 1) * pageSize, movePage * pageSize),
-    [movements, movePage]
+    () => filteredMovements.slice((movePage - 1) * pageSize, movePage * pageSize),
+    [filteredMovements, movePage]
   )
 
   const activeAdjustProduct = useMemo(
@@ -933,54 +960,64 @@ export function StockManagementPage({
       )}
 
       {tab === 'movements' && (
-        <PixelCard className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] text-xs uppercase text-[var(--pixel-text-muted)]">
-                <tr>
-                  <th className="px-4 py-3.5">Date &amp; Time (IST)</th>
-                  <th className="px-4 py-3.5">Product</th>
-                  <th className="px-4 py-3.5">Type</th>
-                  <th className="px-4 py-3.5 text-right">Change</th>
-                  <th className="px-4 py-3.5 text-right">Before → After</th>
-                  <th className="px-4 py-3.5">Reason</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--pixel-border)]">
-                {paginatedMovements.map((m) => (
-                  <tr key={m.id}>
-                    <td className="px-4 py-3 text-xs text-[var(--pixel-text-muted)]">{formatISTDateTime(m.created_at)}</td>
-                    <td className="px-4 py-3 font-bold text-[var(--pixel-text)]">
-                      {m.products?.name || 'Product'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <PixelBadge tone={m.quantity_change >= 0 ? 'green' : 'amber'}>
-                        {m.movement_type.replace('_', ' ')}
-                      </PixelBadge>
-                    </td>
-                    <td className={`px-4 py-3 text-right font-bold ${m.quantity_change >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      {m.quantity_change >= 0 ? `+${m.quantity_change}` : m.quantity_change}
-                    </td>
-                    <td className="px-4 py-3 text-right text-xs text-[var(--pixel-text-muted)]">
-                      {m.quantity_before} → {m.quantity_after}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-[var(--pixel-text-muted)]">
-                      <div>{m.reason}</div>
-                      <CreatorTag name={m.created_by_name} show={isFeatureEnabled('show_creator_name')} />
-                    </td>
+        <div className="space-y-4">
+          <PixelCard className="p-4">
+            <PixelInput
+              placeholder="Search stock movements by product name, type, or reason..."
+              value={moveSearch}
+              onChange={(e) => setMoveSearch(e.target.value)}
+              leftIcon={<Search className="h-4 w-4" />}
+            />
+          </PixelCard>
+          <PixelCard className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[var(--pixel-border)] bg-[var(--pixel-surface-container)] text-xs uppercase text-[var(--pixel-text-muted)]">
+                  <tr>
+                    <th className="px-4 py-3.5">Date &amp; Time (IST)</th>
+                    <th className="px-4 py-3.5">Product</th>
+                    <th className="px-4 py-3.5">Type</th>
+                    <th className="px-4 py-3.5 text-right">Change</th>
+                    <th className="px-4 py-3.5 text-right">Before → After</th>
+                    <th className="px-4 py-3.5">Reason</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <PaginationBar
-            page={movePage}
-            totalPages={Math.max(1, Math.ceil(movements.length / pageSize))}
-            totalItems={movements.length}
-            pageSize={pageSize}
-            onPageChange={setMovePage}
-          />
-        </PixelCard>
+                </thead>
+                <tbody className="divide-y divide-[var(--pixel-border)]">
+                  {paginatedMovements.map((m) => (
+                    <tr key={m.id}>
+                      <td className="px-4 py-3 text-xs text-[var(--pixel-text-muted)]">{formatISTDateTime(m.created_at)}</td>
+                      <td className="px-4 py-3 font-bold text-[var(--pixel-text)]">
+                        {m.products?.name || 'Product'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <PixelBadge tone={m.quantity_change >= 0 ? 'green' : 'amber'}>
+                          {m.movement_type.replace('_', ' ')}
+                        </PixelBadge>
+                      </td>
+                      <td className={`px-4 py-3 text-right font-bold ${m.quantity_change >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {m.quantity_change >= 0 ? `+${m.quantity_change}` : m.quantity_change}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs text-[var(--pixel-text-muted)]">
+                        {m.quantity_before} → {m.quantity_after}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-[var(--pixel-text-muted)]">
+                        <div>{m.reason}</div>
+                        <CreatorTag name={m.created_by_name} show={isFeatureEnabled('show_creator_name')} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <PaginationBar
+              page={movePage}
+              totalPages={Math.max(1, Math.ceil(filteredMovements.length / pageSize))}
+              totalItems={filteredMovements.length}
+              pageSize={pageSize}
+              onPageChange={setMovePage}
+            />
+          </PixelCard>
+        </div>
       )}
 
       {/* Adjust Stock Modal */}

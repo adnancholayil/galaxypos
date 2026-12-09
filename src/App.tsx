@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useMemo } from 'react'
+import React, { Suspense, lazy, useEffect, useMemo } from 'react'
 import {
   Outlet,
   Route,
@@ -123,6 +123,30 @@ function NotFoundPage() {
 
 function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth()
+
+  useEffect(() => {
+    if (!session) return
+    const prefetch = () => {
+      void import('./pages/NewSalePage')
+      void import('./pages/ProductFormPage')
+      void import('./pages/ProductsListPage')
+      void import('./pages/SalesHistoryPage')
+      void import('./pages/PurchasesPage')
+      void import('./pages/DashboardPage')
+      void import('./pages/SaleInvoicePage')
+      void import('./pages/StockManagementPage')
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(prefetch, { timeout: 1200 })
+      return () => win.cancelIdleCallback?.(id)
+    }
+    const timer = window.setTimeout(prefetch, 400)
+    return () => window.clearTimeout(timer)
+  }, [session])
 
   if (loading) {
     return (

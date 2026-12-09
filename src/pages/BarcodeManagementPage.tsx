@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, Printer, Search, Sparkles } from 'lucide-react'
 import { jsPDF } from 'jspdf'
-import { apiGet, apiPatch } from '../lib/api'
+import { apiGetWithCache, apiPatch } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useConfirm } from '../context/ConfirmContext'
 import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
@@ -74,20 +75,23 @@ export function BarcodeManagementPage() {
   const { showToast } = useToast()
   const confirm = useConfirm()
 
-  const [products, setProducts] = useState<Product[]>([])
+  const cachedProds = readCache<{ products: Product[] }>('products')
+  const [products, setProducts] = useState<Product[]>(cachedProds?.products || [])
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 150)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [editingBarcode, setEditingBarcode] = useState<Record<string, string>>({})
+  const [editingBarcode, setEditingBarcode] = useState<Record<string, string>>(() =>
+    Object.fromEntries((cachedProds?.products || []).map((p) => [p.id, p.barcode || '']))
+  )
   const [copiesMap, setCopiesMap] = useState<Record<string, number>>({})
   const [savingId, setSavingId] = useState<string | null>(null)
   const [page, setPage] = useState(1)
-  const pageSize = 25
+  const pageSize = 8
 
   const loadProducts = useCallback(async () => {
     if (!health.ok) return
     try {
-      const res = await apiGet<{ products: Product[] }>('/api/products')
+      const { data: res } = await apiGetWithCache<{ products: Product[] }>('products', '/api/products')
       const list = res.products || []
       setProducts(list)
       setEditingBarcode(Object.fromEntries(list.map((p) => [p.id, p.barcode || ''])))

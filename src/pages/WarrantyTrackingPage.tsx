@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, ShieldCheck } from 'lucide-react'
 import { apiGetWithCache } from '../lib/api'
+import { readCache } from '../lib/offlineQueue'
 import { useShop } from '../context/ShopContext'
 import { useDebouncedValue } from '../lib/hooks'
 import { formatISTDate } from '../lib/format'
@@ -20,12 +21,13 @@ export function WarrantyTrackingPage() {
   const { health, isOnline, syncTick } = useShop()
   const navigate = useNavigate()
 
-  const [items, setItems] = useState<SaleItem[]>([])
+  const cachedWarranty = readCache<{ warrantyItems: SaleItem[] }>('warranty')
+  const [items, setItems] = useState<SaleItem[]>(cachedWarranty?.warrantyItems || [])
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 160)
   const [page, setPage] = useState(1)
-  const pageSize = 25
-  const [loading, setLoading] = useState(true)
+  const pageSize = 8
+  const [loading, setLoading] = useState(!cachedWarranty)
 
   const loadWarranty = useCallback(async () => {
     if (!health.ok && isOnline) {

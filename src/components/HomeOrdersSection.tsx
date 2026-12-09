@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Check, ChevronDown, ClipboardList, Copy, History, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, ClipboardList, Copy, History, Plus, RotateCcw, Search, Trash2 } from 'lucide-react'
 import { apiDelete, apiGetWithCache, apiPatch, apiPost } from '../lib/api'
 import { readCache } from '../lib/offlineQueue'
 import { useAuth } from '../context/AuthContext'
@@ -8,7 +8,7 @@ import { useShop } from '../context/ShopContext'
 import { useToast } from '../context/ToastContext'
 import { formatISTDateTime } from '../lib/format'
 import type { ShopOrder } from '../types/database'
-import { CreatorTag, PixelBadge, PixelButton, PixelInput, PixelModal, PixelTextarea } from './ui/PixelComponents'
+import { CreatorTag, PaginationBar, PixelBadge, PixelButton, PixelInput, PixelModal, PixelTextarea } from './ui/PixelComponents'
 
 function SwipeOrderCard({
   order,
@@ -108,6 +108,9 @@ export function HomeOrdersSection() {
   const [addOpen, setAddOpen] = useState(false)
   const [detailOrder, setDetailOrder] = useState<ShopOrder | null>(null)
   const [copiedPendingList, setCopiedPendingList] = useState(false)
+  const [orderSearch, setOrderSearch] = useState('')
+  const [orderPage, setOrderPage] = useState(1)
+  const orderPageSize = 5
 
   const [itemName, setItemName] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -226,6 +229,22 @@ export function HomeOrdersSection() {
   }
 
   const uncompletedOrders = pendingOrders.filter((o) => o.status !== 'ordered')
+  const orderQuery = orderSearch.trim().toLowerCase()
+  const filteredPendingOrders = !orderQuery
+    ? pendingOrders
+    : pendingOrders.filter(
+        (o) =>
+          o.item_name.toLowerCase().includes(orderQuery) ||
+          (o.customer_name || '').toLowerCase().includes(orderQuery) ||
+          (o.customer_phone || '').toLowerCase().includes(orderQuery) ||
+          (o.notes || '').toLowerCase().includes(orderQuery)
+      )
+  const totalOrderPages = Math.max(1, Math.ceil(filteredPendingOrders.length / orderPageSize))
+  const safeOrderPage = Math.min(orderPage, totalOrderPages)
+  const paginatedPendingOrders = filteredPendingOrders.slice(
+    (safeOrderPage - 1) * orderPageSize,
+    safeOrderPage * orderPageSize
+  )
 
   const handleCopyPendingNames = async () => {
     const names = uncompletedOrders
@@ -304,16 +323,44 @@ export function HomeOrdersSection() {
           No pending orders right now. Tap &ldquo;Add Order&rdquo; for customer requests or spare part needs.
         </p>
       ) : (
-        <div className="space-y-2">
-          {pendingOrders.map((order) => (
-            <SwipeOrderCard
-              key={order.id}
-              order={order}
-              showCreator={showCreator}
-              onMarkOrdered={(o) => handleStatusChange(o, 'ordered')}
-              onOpenDetail={(o) => setDetailOrder(o)}
+        <div className="space-y-2.5">
+          {pendingOrders.length > 3 && (
+            <PixelInput
+              placeholder="Search pending orders by item or customer..."
+              value={orderSearch}
+              onChange={(e) => {
+                setOrderSearch(e.target.value)
+                setOrderPage(1)
+              }}
+              leftIcon={<Search className="h-3.5 w-3.5" />}
             />
-          ))}
+          )}
+          {filteredPendingOrders.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[var(--pixel-border)] py-3 text-center text-xs text-[var(--pixel-text-muted)]">
+              No matching orders found.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {paginatedPendingOrders.map((order) => (
+                <SwipeOrderCard
+                  key={order.id}
+                  order={order}
+                  showCreator={showCreator}
+                  onMarkOrdered={(o) => handleStatusChange(o, 'ordered')}
+                  onOpenDetail={(o) => setDetailOrder(o)}
+                />
+              ))}
+            </div>
+          )}
+          {filteredPendingOrders.length > orderPageSize && (
+            <PaginationBar
+              page={safeOrderPage}
+              totalPages={totalOrderPages}
+              totalItems={filteredPendingOrders.length}
+              pageSize={orderPageSize}
+              onPageChange={setOrderPage}
+            />
+          )}
         </div>
       )}
 

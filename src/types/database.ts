@@ -153,6 +153,7 @@ export interface Product {
   is_active: boolean
   created_at: string
   updated_at: string
+  last_purchased_at?: string
   product_variants?: ProductVariant[]
 }
 
